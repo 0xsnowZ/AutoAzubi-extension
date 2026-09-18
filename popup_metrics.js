@@ -13,6 +13,7 @@ window.PopupMetrics = {
   _scrapeSpeedEl: null,
   _etaTimeEl: null,
   _limitInput: null,
+  _getI18nString: null,
 
   /**
    * Initialize with DOM element references.
@@ -22,11 +23,12 @@ window.PopupMetrics = {
    * @param {HTMLElement} elements.etaTime - ETA display
    * @param {HTMLInputElement} elements.limitInput - Extraction limit input
    */
-  init({ elapsedTime, scrapeSpeed, etaTime, limitInput }) {
+  init({ elapsedTime, scrapeSpeed, etaTime, limitInput, getI18nString }) {
     this._elapsedTimeEl = elapsedTime;
     this._scrapeSpeedEl = scrapeSpeed;
     this._etaTimeEl = etaTime;
     this._limitInput = limitInput;
+    this._getI18nString = getI18nString || ((key) => key);
   },
 
   /** Start the elapsed-time timer. Reads scrapeStartTime from storage. */
@@ -86,7 +88,7 @@ window.PopupMetrics = {
     // Speed
     if (this._scrapeSpeedEl && elapsedMin > 0.1) {
       const speed = count / elapsedMin;
-      this._scrapeSpeedEl.textContent = speed.toFixed(1) + "/min";
+      this._scrapeSpeedEl.textContent = speed.toFixed(1) + (this._getI18nString("metricsPerMin") || "/min");
     }
 
     // ETA
@@ -97,7 +99,7 @@ window.PopupMetrics = {
       this._etaTimeEl.textContent =
         "~" + this._formatTimer(Math.ceil(remaining));
     } else if (this._etaTimeEl && count >= target) {
-      this._etaTimeEl.textContent = "Done";
+      this._etaTimeEl.textContent = this._getI18nString("metricsDone") || "Done";
     }
   },
 
@@ -113,7 +115,7 @@ window.PopupMetrics = {
     const finalElapsed = this._formatTimer(Math.floor(elapsedSec));
     const finalSpeed =
       elapsedMin > 0.1
-        ? (count / elapsedMin).toFixed(1) + "/min"
+        ? (count / elapsedMin).toFixed(1) + (this._getI18nString("metricsPerMin") || "/min")
         : "\u2014";
 
     // Persist so popup reopen shows correct values
@@ -122,7 +124,7 @@ window.PopupMetrics = {
     // Update UI immediately
     if (this._elapsedTimeEl) this._elapsedTimeEl.textContent = finalElapsed;
     if (this._scrapeSpeedEl) this._scrapeSpeedEl.textContent = finalSpeed;
-    if (this._etaTimeEl) this._etaTimeEl.textContent = "Done";
+    if (this._etaTimeEl) this._etaTimeEl.textContent = this._getI18nString("metricsDone") || "Done";
   },
 
   /**
@@ -140,7 +142,7 @@ window.PopupMetrics = {
         this._elapsedTimeEl.textContent = elapsed || "\u2014";
       if (this._scrapeSpeedEl)
         this._scrapeSpeedEl.textContent = speed || "\u2014";
-      if (this._etaTimeEl) this._etaTimeEl.textContent = "Done";
+      if (this._etaTimeEl) this._etaTimeEl.textContent = this._getI18nString("metricsDone") || "Done";
     } else {
       metricsRow.classList.add("hidden");
     }

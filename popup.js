@@ -102,6 +102,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     scrapeSpeed: document.getElementById("scrape-speed"),
     etaTime: document.getElementById("eta-time"),
     limitInput,
+    getI18nString: (key) => i18n[currentLang][key],
   });
 
   function updateProgress() {
@@ -248,6 +249,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       const key = el.getAttribute("data-i18n-placeholder");
       if (i18n[lang][key]) {
         el.placeholder = i18n[lang][key];
+      }
+    });
+
+    // Translate HTML content (for elements with rich markup like <strong>)
+    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-html");
+      if (i18n[lang][key]) {
+        el.innerHTML = i18n[lang][key];
       }
     });
 
@@ -423,8 +432,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         </svg>
       </div>
       <div class="resume-banner-text">
-        <strong>Session interrupted</strong>
-        <span>${leadCount} leads saved. Navigate to the portal and click Start to resume.</span>
+        <strong>${i18n[currentLang]["resumeBannerTitle"]}</strong>
+        <span>${i18n[currentLang]["resumeBannerDesc"].replace("{count}", leadCount)}</span>
       </div>
       <button class="resume-banner-dismiss" id="resume-banner-dismiss" title="Dismiss">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

@@ -62,9 +62,10 @@ window.PopupGmaps = {
    * @param {string[]} list - Array of suggestion strings
    * @param {Function} [onSelect] - Callback when an item is selected
    */
-  setupAutocomplete(inputEl, dropdownEl, list, onSelect) {
+  setupAutocomplete(inputEl, dropdownEl, list, onSelect, getI18nString) {
     if (!inputEl || !dropdownEl) return;
     let selectedIndex = -1;
+    const _getStr = getI18nString || ((key) => key);
 
     function renderOptions(filterText = "") {
       const query = filterText.toLowerCase().trim();
@@ -76,7 +77,7 @@ window.PopupGmaps = {
       if (matches.length === 0) {
         const empty = document.createElement("div");
         empty.className = "gmaps-autocomplete-item--empty";
-        empty.textContent = "No matching suggestions";
+        empty.textContent = _getStr("noSuggestions") || "No matching suggestions";
         dropdownEl.appendChild(empty);
       } else {
         matches.forEach((item) => {
@@ -163,9 +164,9 @@ window.PopupGmaps = {
       if (cityInput && !cityInput.value.trim()) {
         cityInput.focus();
       }
-    });
+    }, getI18nString);
 
-    this.setupAutocomplete(cityInput, cityDropdown, this.CITIES);
+    this.setupAutocomplete(cityInput, cityDropdown, this.CITIES, null, getI18nString);
 
     // Restore last searched values on startup
     chrome.storage.local.get(["lastGmapsKw", "lastGmapsCity"], (res) => {

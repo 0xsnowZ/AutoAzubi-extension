@@ -120,8 +120,13 @@ window.PopupHistory = {
         const history = result.scrapingHistory || [];
         const stats = this._getOrMigrateStats(result, history);
 
+        // Build i18n getter from lang
+        const i18n = window.AutoAzubiI18n || {};
+        const strings = i18n[lang] || i18n.en || {};
+        const getStr = (key, fallback) => strings[key] || fallback || key;
+
         // ── 1. Render Lifetime Dashboard ──────────────────────────────────────
-        this._renderLifetimeDashboard(stats, history);
+        this._renderLifetimeDashboard(stats, history, getStr);
 
         // ── 2. Render Timeline Sessions ───────────────────────────────────────
         if (history.length === 0) {
@@ -165,7 +170,7 @@ window.PopupHistory = {
           top.className = "timeline-top";
           const badge = document.createElement("span");
           badge.className = "history-portal-badge";
-          badge.textContent = s.portal || "Unknown";
+          badge.textContent = s.portal || getStr("unknownPortal", "Unknown");
           badge.style.color = pColor;
           badge.style.background = `${pColor}18`;
 
@@ -174,7 +179,7 @@ window.PopupHistory = {
           leadsSpan.textContent = s.leadsFound + " ";
           const unitSpan = document.createElement("span");
           unitSpan.className = "history-leads-unit";
-          unitSpan.textContent = "leads";
+          unitSpan.textContent = getStr("leadsUnit", "leads");
           leadsSpan.appendChild(unitSpan);
           top.append(badge, leadsSpan);
 
@@ -205,7 +210,7 @@ window.PopupHistory = {
    * Internal: Render Lifetime Overview 3-metric row and segmented portal distribution bar.
    * @private
    */
-  _renderLifetimeDashboard(stats, history) {
+  _renderLifetimeDashboard(stats, history, getStr) {
     const totalLeadsEl = document.getElementById("lifetime-total-leads");
     const discoveryRateEl = document.getElementById("lifetime-discovery-rate");
     const totalSessionsEl = document.getElementById("lifetime-total-sessions");
@@ -236,7 +241,7 @@ window.PopupHistory = {
     // 3. Total Sessions
     if (totalSessionsEl) totalSessionsEl.textContent = String(totalSessions);
     if (sessionsBadgeEl) {
-      sessionsBadgeEl.textContent = `${totalSessions} ${totalSessions === 1 ? "session" : "sessions"}`;
+      sessionsBadgeEl.textContent = `${totalSessions} ${totalSessions === 1 ? getStr("sessionUnit", "session") : getStr("sessionsUnit", "sessions")}`;
     }
 
     // 4. Portal Distribution Breakdown
@@ -244,7 +249,7 @@ window.PopupHistory = {
     const portalEntries = Object.entries(portalMap).filter(([_, data]) => data.leads > 0);
 
     if (portalDistSummaryEl) {
-      portalDistSummaryEl.textContent = `${portalEntries.length} ${portalEntries.length === 1 ? "portal" : "portals"}`;
+      portalDistSummaryEl.textContent = `${portalEntries.length} ${portalEntries.length === 1 ? getStr("portalUnit", "portal") : getStr("portalsUnit", "portals")}`;
     }
 
     if (portalDistBarEl) {
@@ -265,7 +270,7 @@ window.PopupHistory = {
           seg.style.width = `${pct}%`;
           const color = this._portalColors[portal] || this._portalColors.Unknown;
           seg.style.backgroundColor = color;
-          seg.title = `${portal}: ${data.leads} leads (${pct}%)`;
+          seg.title = `${portal}: ${data.leads} ${getStr("leadsUnit", "leads")} (${pct}%)`;
           portalDistBarEl.appendChild(seg);
         });
       }
@@ -276,7 +281,7 @@ window.PopupHistory = {
       if (totalLeads === 0 || portalEntries.length === 0) {
         const emptyMsg = document.createElement("div");
         emptyMsg.className = "portal-dist-empty";
-        emptyMsg.textContent = "No distribution data yet";
+        emptyMsg.textContent = getStr("noDistributionData", "No distribution data yet");
         portalDistLegendEl.appendChild(emptyMsg);
       } else {
         portalEntries.forEach(([portal, data]) => {

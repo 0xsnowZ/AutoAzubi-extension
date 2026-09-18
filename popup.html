@@ -129,22 +129,22 @@
             <span class="target-label" data-i18n="offersLabel">Offers:</span>
             <span id="total-found" class="target-value">&mdash;</span>
           </div>
-          <div id="activity-log" class="activity-log">Ready to start...</div>
+          <div id="activity-log" class="activity-log" data-i18n="activityReady">Ready to start...</div>
         </div>
 
         <div class="metrics-row hidden" id="metrics-row">
           <div class="metric">
-            <span class="metric-label">Elapsed</span>
+            <span class="metric-label" data-i18n="metricsElapsed">Elapsed</span>
             <span class="metric-value" id="elapsed-time">0:00</span>
           </div>
           <div class="metric-divider"></div>
           <div class="metric">
-            <span class="metric-label">Speed</span>
+            <span class="metric-label" data-i18n="metricsSpeed">Speed</span>
             <span class="metric-value" id="scrape-speed">&mdash;</span>
           </div>
           <div class="metric-divider"></div>
           <div class="metric">
-            <span class="metric-label">ETA</span>
+            <span class="metric-label" data-i18n="metricsEta">ETA</span>
             <span class="metric-value" id="eta-time">&mdash;</span>
           </div>
         </div>
@@ -156,7 +156,7 @@
         <div class="limit-pill">
           <span class="limit-pill-label" data-i18n="targetLabel">Limit</span>
           <input type="number" id="fetch-limit" class="limit-pill-value" value="50" min="1" />
-          <button id="limit-max-btn" class="limit-pill-max" title="Set to max available offers" aria-label="Set limit to maximum">MAX</button>
+          <button id="limit-max-btn" class="limit-pill-max" title="Set to max available offers" aria-label="Set limit to maximum" data-i18n="limitMax">MAX</button>
         </div>
 
         <!-- Initial buttons -->
@@ -256,7 +256,7 @@
         </details>
 
         <!-- Portals grid -->
-        <div class="section-label">Open Portal</div>
+        <div class="section-label" data-i18n="openPortalLabel">Open Portal</div>
         <div class="portals-grid" id="navigation-btns">
           <button id="arbeitsagentur-btn" class="portal-btn" title="arbeitsagentur.de">
             <svg class="portal-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -406,7 +406,7 @@
         <div class="gmaps-hero-content">
           <div class="gmaps-hero-text">
             <h2 class="gmaps-title" data-i18n="gmapsTitle">Google Maps Extractor</h2>
-            <p class="gmaps-subtitle">Search &amp; extract business contacts</p>
+            <p class="gmaps-subtitle" data-i18n="gmapsSubtitle">Search &amp; extract business contacts</p>
           </div>
         </div>
       </div>
@@ -422,7 +422,7 @@
             </svg>
           </div>
           <div class="gmaps-field-body gmaps-autocomplete-wrap">
-            <span class="gmaps-field-label">INDUSTRY</span>
+            <span class="gmaps-field-label" data-i18n="gmapsIndustryLabel">INDUSTRY</span>
             <input class="gmaps-field-input" type="text" id="gmaps-keyword" autocomplete="off"
               placeholder="e.g. IT, Pflege, Restaurant..." data-i18n-placeholder="gmapsKwPlaceholder" />
             <div id="gmaps-keyword-dropdown" class="gmaps-autocomplete-dropdown hidden"></div>
@@ -438,7 +438,7 @@
             </svg>
           </div>
           <div class="gmaps-field-body gmaps-autocomplete-wrap">
-            <span class="gmaps-field-label">CITY</span>
+            <span class="gmaps-field-label" data-i18n="gmapsCityLabel">CITY</span>
             <input class="gmaps-field-input" type="text" id="gmaps-city" autocomplete="off"
               placeholder="e.g. Berlin, München..." data-i18n-placeholder="gmapsCityPlaceholder" />
             <div id="gmaps-city-dropdown" class="gmaps-autocomplete-dropdown hidden"></div>
@@ -469,7 +469,7 @@
           <line x1="12" y1="8" x2="12" y2="12" />
           <line x1="12" y1="16" x2="12.01" y2="16" />
         </svg>
-        <span>After searching, switch to <strong>Job Portals</strong> and click <strong>Start
+        <span data-i18n-html="gmapsTip">After searching, switch to <strong>Job Portals</strong> and click <strong>Start
             Extraction</strong>.</span>
       </div>
     </div>
