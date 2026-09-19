@@ -594,7 +594,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
 
     // Instantly notify the active content script about the new limit in real-time
-    sendMessageToTab({ action: "updateLimit", limit: newLimit }, () => {});
+    sendMessageToTab({ action: "updateLimit", limit: newLimit }, () => { });
   }
 
   limitInput.addEventListener("input", handleLimitUpdate);
@@ -753,6 +753,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     const limit = parseInt(limitInput.value) || 50;
     chrome.storage.local.set({ targetLimit: limit });
 
+    const [currTab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true,
+    });
+
+    if (!currTab || !currTab.id || !isUrlValid(currTab.url)) {
+      showToast(toastContainer, i18n[currentLang]["openPortalFirst"], "warning");
+      if (activityLog) {
+        activityLog.innerText = i18n[currentLang]["openPortalFirst"];
+      }
+      const portalGrid = document.querySelector(".portal-grid");
+      if (portalGrid) {
+        portalGrid.style.transition = "transform 0.15s ease";
+        portalGrid.style.transform = "scale(1.02)";
+        setTimeout(() => { portalGrid.style.transform = ""; }, 300);
+      }
+      return;
+    }
+
     sendMessageToTab(
       { action: "start", limit, settings: getSettings() },
       (response) => {
@@ -760,6 +779,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           updateUI("running");
         } else if (!response) {
           statusText.innerText = i18n[currentLang]["refreshPage"];
+          showToast(toastContainer, i18n[currentLang]["refreshPage"], "warning");
         }
       },
     );

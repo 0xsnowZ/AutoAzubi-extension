@@ -797,19 +797,6 @@ input::placeholder {
   transform: translateY(-1px);
 }
 
-/* Danger ghost (reset) */
-.btn-danger-ghost {
-  background: transparent;
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.18);
-}
-
-.btn-danger-ghost:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.35);
-  transform: translateY(-1px);
-}
-
 /* Warning */
 .btn-warning {
   background: rgba(224, 168, 46, 0.1);
@@ -845,15 +832,6 @@ input::placeholder {
   gap: 8px;
 }
 
-.btn-secondary-row {
-  display: flex;
-  gap: 7px;
-}
-
-.btn-secondary-row .btn {
-  flex: 1;
-}
-
 /* ── Hero CTA (Start Scraping) ──────────────────────── */
 .btn-hero {
   display: flex;
@@ -881,26 +859,6 @@ input::placeholder {
   white-space: nowrap;
 }
 
-.btn-hero-glow {
-  position: absolute;
-  inset: 0;
-  border-radius: 12px;
-  background: linear-gradient(135deg,
-      rgba(139, 92, 246, 0.4) 0%,
-      rgba(99, 102, 241, 0.15) 50%,
-      rgba(139, 92, 246, 0.4) 100%);
-  background-size: 200% 200%;
-  filter: blur(6px);
-  opacity: 0;
-  z-index: -1;
-  transition: opacity 0.4s ease;
-}
-
-.btn-hero:hover:not(:disabled) .btn-hero-glow {
-  opacity: 0.6;
-  animation: heroGlowShift 3s ease infinite;
-}
-
 .btn-hero:hover:not(:disabled) {
   transform: translateY(-2px);
 }
@@ -908,105 +866,6 @@ input::placeholder {
 .btn-hero:active:not(:disabled) {
   transform: translateY(0);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
-}
-
-.btn-hero-arrow {
-  opacity: 0;
-  transform: translateX(-6px);
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-.btn-hero:hover:not(:disabled) .btn-hero-arrow {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-@keyframes heroGlowShift {
-
-  0%,
-  100% {
-    background-position: 0% 50%;
-  }
-
-  50% {
-    background-position: 100% 50%;
-  }
-}
-
-/* ── Glass Button (Count) ───────────────────────────── */
-.btn-glass {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 10px 18px;
-  background: transparent;
-  color: var(--text-dim);
-  font-size: 13px;
-  font-weight: 500;
-  border: 1px solid var(--border-mid);
-  border-radius: 999px;
-  cursor: pointer;
-  text-decoration: none;
-  transition: all 0.2s ease;
-  letter-spacing: -0.01em;
-  flex: 1;
-}
-
-.btn-glass:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.4);
-  color: var(--text);
-  border-color: var(--border-mid);
-  transform: translateY(-1px);
-}
-
-.btn-glass:active:not(:disabled) {
-  transform: translateY(0) scale(0.97);
-}
-
-.btn-glass svg {
-  color: #818cf8;
-}
-
-/* ── Reset Pill Button ──────────────────────────────── */
-.btn-reset-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 10px 18px;
-  background: transparent;
-  color: var(--error);
-  font-size: 13px;
-  font-weight: 500;
-  border: 1px solid rgba(232, 58, 77, 0.3);
-  border-radius: 999px;
-  cursor: pointer;
-  text-decoration: none;
-  transition: all 0.2s ease;
-  letter-spacing: -0.01em;
-  flex: 1;
-}
-
-.btn-reset-pill svg {
-  transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
-  color: var(--text-muted);
-}
-
-.btn-reset-pill:hover:not(:disabled) {
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.25);
-  background: rgba(239, 68, 68, 0.06);
-  transform: translateY(-1px);
-}
-
-.btn-reset-pill:hover:not(:disabled) svg {
-  color: #f87171;
-  transform: rotate(-180deg);
-}
-
-.btn-reset-pill:active:not(:disabled) {
-  transform: translateY(0) scale(0.97);
 }
 
 /* ── Export Actions Row ────────────────────────────── */
@@ -1152,7 +1011,7 @@ input::placeholder {
 /* Active portal: user is on this portal's tab */
 .portal-btn.portal-active {
   color: var(--accent-2);
-  background: #ffffff;
+  background: var(--card);
   border-color: rgba(99, 102, 241, 0.3);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
 }
@@ -1987,17 +1846,6 @@ body[data-theme="dark"] .btn-copy.copied {
   border-color: rgba(130, 180, 80, 0.35) !important;
 }
 
-
-body[data-theme="dark"] .status-right {
-  background: linear-gradient(135deg,
-      rgba(255, 255, 255, 0.04) 0%,
-      rgba(0, 0, 0, 0.25) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow:
-    inset 0 2px 15px rgba(0, 0, 0, 0.4),
-    0 6px 12px rgba(0, 0, 0, 0.2);
-}
-
 body[data-theme="dark"] .btn-hero {
   background: linear-gradient(135deg, #603aa1 0%, #9443a2 50%, #fd8864 100%);
   color: #fff;
@@ -2057,14 +1905,6 @@ body[data-theme="dark"] .active-site-badge::before {
   box-shadow: 0 0 0 2px rgba(92, 120, 56, 0.25);
 }
 
-body[data-theme="dark"] .count-total {
-  color: var(--text-dim);
-}
-
-body[data-theme="dark"] .count-divider {
-  color: rgba(255, 255, 255, 0.2);
-}
-
 body[data-theme="dark"] .counter-label {
   color: #94a3b8;
   letter-spacing: 1.5px;
@@ -2080,12 +1920,6 @@ body[data-theme="dark"] .brand-text h1 {
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
-}
-
-body[data-theme="dark"] .status-label {
-  background: linear-gradient(90deg, #94a3b8, #cbd5e1);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
 }
 
 body[data-theme="dark"] .portal-btn {
@@ -2104,36 +1938,22 @@ body[data-theme="dark"] .portal-btn:hover {
   border-color: rgba(99, 102, 241, 0.4);
 }
 
-body[data-theme="dark"] .btn-glass {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.15);
-  color: var(--text);
+body[data-theme="dark"] .portal-btn.portal-active {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(99, 102, 241, 0.45);
+  color: #a5b4fc;
+  box-shadow: 0 2px 8px -2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-body[data-theme="dark"] .btn-glass svg {
+body[data-theme="dark"] .portal-btn.portal-active .portal-icon {
+  opacity: 1;
   color: #a5b4fc;
 }
 
-body[data-theme="dark"] .btn-glass:hover:not(:disabled) {
-  background: rgba(99, 102, 241, 0.1);
-  border-color: rgba(99, 102, 241, 0.4);
-  color: #a5b4fc;
-  transform: translateY(-1px);
-}
-
-body[data-theme="dark"] .btn-reset-pill {
-  background: rgba(239, 68, 68, 0.08);
-  border-color: rgba(239, 68, 68, 0.25);
-  color: #f87171;
-}
-
-body[data-theme="dark"] .btn-reset-pill svg {
-  color: #fca5a5;
-}
-
-body[data-theme="dark"] .btn-reset-pill:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: rgba(239, 68, 68, 0.4);
+body[data-theme="dark"] .portal-btn.portal-active:hover {
+  background: rgba(99, 102, 241, 0.25);
+  border-color: rgba(99, 102, 241, 0.6);
+  color: #c7d2fe;
 }
 
 /* ── UI/UX Enhancements ────────────────────────────── */
@@ -2189,13 +2009,6 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 
 details.settings-section[open] .settings-content {
   animation: accordion-slide 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-
-
-/* Progress Bar Glow Overlay */
-.progress-fill {
-  box-shadow: none;
 }
 
 /* ── Toast Notifications (Group 2) ─────────────────── */
@@ -2937,8 +2750,8 @@ body[data-theme="dark"] .history-portal-badge {
   flex-direction: row-reverse;
 }
 
-[dir="rtl"] .history-card-top,
-[dir="rtl"] .history-card-bottom {
+[dir="rtl"] .timeline-top,
+[dir="rtl"] .timeline-meta {
   flex-direction: row-reverse;
 }
 
