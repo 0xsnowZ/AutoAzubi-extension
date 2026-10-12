@@ -1522,86 +1522,80 @@ body[data-theme="dark"] .gmaps-autocomplete-item.active {
   align-items: center;
   justify-content: center;
   width: 100%;
-  padding: 13px 20px;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
-  color: #fff;
-  background: linear-gradient(135deg, #ef5350 0%, #c62828 100%);
-  border: none;
-  border-radius: 999px;
+  height: 42px;
+  padding: 0 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: #ffffff;
+  background: linear-gradient(180deg, #ea4335 0%, #d93025 100%);
+  border: 1px solid rgba(198, 40, 40, 0.35);
+  border-radius: var(--radius);
   cursor: pointer;
-  gap: 9px;
+  gap: 8px;
   position: relative;
-  z-index: 1;
-  overflow: hidden;
   box-shadow:
-    0 8px 22px -6px rgba(198, 40, 40, 0.5),
-    0 2px 6px -1px rgba(198, 40, 40, 0.2),
+    0 2px 6px rgba(217, 48, 37, 0.25),
+    0 1px 2px rgba(0, 0, 0, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.btn-gmaps-cta::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.14) 0%, transparent 55%);
-  pointer-events: none;
-}
-
-.btn-gmaps-cta::after {
-  content: "";
-  position: absolute;
-  top: -50%;
-  left: -75%;
-  width: 50%;
-  height: 200%;
-  background: linear-gradient(105deg,
-      transparent 40%,
-      rgba(255, 255, 255, 0.12) 45%,
-      rgba(255, 255, 255, 0.06) 55%,
-      transparent 60%);
-  transform: skewX(-20deg);
-  animation: cta-shimmer 4s ease-in-out infinite;
-  pointer-events: none;
-}
-
-@keyframes cta-shimmer {
-
-  0%,
-  100% {
-    left: -75%;
-  }
-
-  50% {
-    left: 125%;
-  }
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btn-gmaps-cta:hover:not(:disabled) {
-  background: linear-gradient(135deg, #f06260 0%, #d32f2f 100%);
+  background: linear-gradient(180deg, #ef5350 0%, #e53935 100%);
   box-shadow:
-    0 10px 25px -5px rgba(198, 40, 40, 0.6),
-    0 4px 10px -2px rgba(198, 40, 40, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+    0 4px 14px rgba(217, 48, 37, 0.35),
+    0 2px 4px rgba(0, 0, 0, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transform: translateY(-1px);
 }
 
 .btn-gmaps-cta:active:not(:disabled) {
-  transform: translateY(0) scale(0.97);
-  box-shadow: 0 4px 12px -4px rgba(198, 40, 40, 0.4);
+  transform: translateY(0) scale(0.985);
+  box-shadow:
+    0 1px 4px rgba(217, 48, 37, 0.25),
+    inset 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.btn-gmaps-cta:focus-visible {
+  outline: 2px solid #ea4335;
+  outline-offset: 2px;
+}
+
+.btn-gmaps-cta:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
 }
 
 .gmaps-cta-arrow {
   margin-left: auto;
-  opacity: 0;
-  transform: translateX(-6px);
-  transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+  opacity: 0.75;
+  transform: translateX(0);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btn-gmaps-cta:hover:not(:disabled) .gmaps-cta-arrow {
   opacity: 1;
-  transform: translateX(0);
+  transform: translateX(3px);
+}
+
+body[data-theme="dark"] .btn-gmaps-cta {
+  background: linear-gradient(180deg, #ea4335 0%, #c62828 100%);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 3px 10px rgba(0, 0, 0, 0.4),
+    0 1px 4px rgba(217, 48, 37, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+body[data-theme="dark"] .btn-gmaps-cta:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ef5350 0%, #d32f2f 100%);
+  box-shadow:
+    0 6px 16px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(217, 48, 37, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
 /* ── Tip ───────────────────────────────────────────── */
@@ -2782,11 +2776,11 @@ body[data-theme="dark"] .history-portal-badge {
 [dir="rtl"] .btn-gmaps-cta .gmaps-cta-arrow {
   margin-left: 0;
   margin-right: auto;
-  transform: rotate(180deg) translateX(6px);
+  transform: rotate(180deg);
 }
 
 [dir="rtl"] .btn-gmaps-cta:hover:not(:disabled) .gmaps-cta-arrow {
-  transform: rotate(180deg) translateX(0);
+  transform: rotate(180deg) translateX(3px);
 }
 
 /* ── Resume Banner ──────────────────────────────────── */
