@@ -835,23 +835,29 @@ input::placeholder {
 /* ── Hero CTA (Start Scraping) ──────────────────────── */
 .btn-hero {
   display: flex;
+  align-items: center;
+  justify-content: center;
   position: relative;
   width: 100%;
-  padding: 12px 18px;
+  height: 42px;
+  padding: 0 18px;
   font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: 0.2px;
-  color: #fafaf7;
-  background: #0d0d10;
-  border: none;
-  border-radius: 999px;
-  gap: 10px;
+  font-weight: 600;
+  letter-spacing: -0.1px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  border: 1px solid rgba(79, 70, 229, 0.4);
+  border-radius: var(--radius);
+  gap: 8px;
   z-index: 1;
   white-space: nowrap;
   flex-wrap: nowrap;
   overflow: hidden;
-  box-shadow: 0 4px 14px -4px rgba(0, 0, 0, 0.35);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  box-shadow:
+    0 3px 10px rgba(79, 70, 229, 0.28),
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btn-hero>* {
@@ -860,12 +866,24 @@ input::placeholder {
 }
 
 .btn-hero:hover:not(:disabled) {
-  transform: translateY(-2px);
+  background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%);
+  box-shadow:
+    0 5px 16px rgba(79, 70, 229, 0.38),
+    0 2px 4px rgba(0, 0, 0, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  transform: translateY(-1px);
 }
 
 .btn-hero:active:not(:disabled) {
-  transform: translateY(0);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  transform: translateY(0) scale(0.985);
+  box-shadow:
+    0 1px 4px rgba(79, 70, 229, 0.25),
+    inset 0 1px 2px rgba(0, 0, 0, 0.15);
+}
+
+.btn-hero:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
 }
 
 /* ── Export Actions Row ────────────────────────────── */
@@ -1841,15 +1859,29 @@ body[data-theme="dark"] .btn-copy.copied {
 }
 
 body[data-theme="dark"] .btn-hero {
-  background: linear-gradient(135deg, #603aa1 0%, #9443a2 50%, #fd8864 100%);
-  color: #fff;
-  box-shadow: none;
+  background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  color: #ffffff;
+  box-shadow:
+    0 3px 12px rgba(79, 70, 229, 0.35),
+    0 1px 3px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
 body[data-theme="dark"] .btn-hero:hover:not(:disabled) {
+  background: linear-gradient(135deg, #5b52e8 0%, #7073fa 100%);
   box-shadow:
-    0 4px 15px -3px rgba(148, 67, 162, 0.25),
-    0 0 0 1px rgba(253, 136, 100, 0.15);
+    0 6px 18px rgba(99, 102, 241, 0.45),
+    0 2px 6px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px);
+}
+
+body[data-theme="dark"] .btn-hero:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+  box-shadow:
+    0 1px 4px rgba(79, 70, 229, 0.3),
+    inset 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 body[data-theme="dark"] .tab-btn.active {
