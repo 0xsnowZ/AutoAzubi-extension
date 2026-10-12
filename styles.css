@@ -89,6 +89,7 @@ body[dir="rtl"] {
   height: 100%;
   object-fit: contain;
   display: block;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
 }
 
 .brand-text h1 {
@@ -846,7 +847,7 @@ input::placeholder {
   letter-spacing: -0.1px;
   color: #ffffff;
   background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
-  border: 1px solid rgba(79, 70, 229, 0.4);
+  border: 1px solid rgba(0, 0, 0, 0.12);
   border-radius: var(--radius);
   gap: 8px;
   z-index: 1;
@@ -854,7 +855,7 @@ input::placeholder {
   flex-wrap: nowrap;
   overflow: hidden;
   box-shadow:
-    0 3px 10px rgba(79, 70, 229, 0.28),
+    0 1px 3px rgba(0, 0, 0, 0.12),
     0 1px 2px rgba(0, 0, 0, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
@@ -868,8 +869,8 @@ input::placeholder {
 .btn-hero:hover:not(:disabled) {
   background: linear-gradient(135deg, #4338ca 0%, #4f46e5 100%);
   box-shadow:
-    0 5px 16px rgba(79, 70, 229, 0.38),
-    0 2px 4px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.25);
   transform: translateY(-1px);
 }
@@ -877,12 +878,12 @@ input::placeholder {
 .btn-hero:active:not(:disabled) {
   transform: translateY(0) scale(0.985);
   box-shadow:
-    0 1px 4px rgba(79, 70, 229, 0.25),
-    inset 0 1px 2px rgba(0, 0, 0, 0.15);
+    0 1px 2px rgba(0, 0, 0, 0.15),
+    inset 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
 .btn-hero:focus-visible {
-  outline: 2px solid #6366f1;
+  outline: 2px solid #4f46e5;
   outline-offset: 2px;
 }
 
@@ -1860,28 +1861,29 @@ body[data-theme="dark"] .btn-copy.copied {
 
 body[data-theme="dark"] .btn-hero {
   background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%);
-  border: 1px solid rgba(129, 140, 248, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   color: #ffffff;
   box-shadow:
-    0 3px 12px rgba(79, 70, 229, 0.35),
-    0 1px 3px rgba(0, 0, 0, 0.3),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    0 2px 5px rgba(0, 0, 0, 0.4),
+    0 1px 2px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 body[data-theme="dark"] .btn-hero:hover:not(:disabled) {
   background: linear-gradient(135deg, #5b52e8 0%, #7073fa 100%);
+  border-color: rgba(255, 255, 255, 0.2);
   box-shadow:
-    0 6px 18px rgba(99, 102, 241, 0.45),
-    0 2px 6px rgba(0, 0, 0, 0.4),
-    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+    0 4px 10px rgba(0, 0, 0, 0.5),
+    0 1px 3px rgba(0, 0, 0, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
   transform: translateY(-1px);
 }
 
 body[data-theme="dark"] .btn-hero:active:not(:disabled) {
   transform: translateY(0) scale(0.985);
   box-shadow:
-    0 1px 4px rgba(79, 70, 229, 0.3),
-    inset 0 1px 2px rgba(0, 0, 0, 0.3);
+    0 1px 2px rgba(0, 0, 0, 0.4),
+    inset 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 body[data-theme="dark"] .tab-btn.active {
