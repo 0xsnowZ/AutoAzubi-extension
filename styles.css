@@ -89,7 +89,7 @@ body[dir="rtl"] {
   height: 100%;
   object-fit: contain;
   display: block;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.25));
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.12));
 }
 
 .brand-text h1 {
@@ -1857,6 +1857,10 @@ body[data-theme="dark"] .btn-copy.copied {
   background: rgba(130, 180, 80, 0.18) !important;
   color: #86efac !important;
   border-color: rgba(130, 180, 80, 0.35) !important;
+}
+
+body[data-theme="dark"] .brand-icon img {
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.4));
 }
 
 body[data-theme="dark"] .btn-hero {
