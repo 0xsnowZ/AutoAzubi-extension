@@ -12,7 +12,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/manifest-v3-blue?style=flat-square" alt="Manifest V3" />
   <img src="https://img.shields.io/badge/version-1.1-green?style=flat-square" alt="Version 1.1" />
-  <img src="https://img.shields.io/badge/languages-EN%20%7C%20AR-orange?style=flat-square" alt="Languages" />
+  <img src="https://img.shields.io/badge/languages-EN%20%7C%20DE%20%7C%20FR%20%7C%20AR-orange?style=flat-square" alt="Languages" />
   <img src="https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square" alt="License" />
 </p>
 
@@ -22,12 +22,14 @@
 
 - **Multi-portal scraping** — Extract from 5 German job & business portals in one extension
 - **Smart email discovery** — 9 regex strategies + Impressum/Kontakt crawling fallback for hard-to-find emails
-- **Automatic pagination** — URL-based pagination for ausbildung.de and azubi.de, no manual clicking required
-- **Deduplication** — Duplicate emails are automatically removed before CSV export
-- **Real-time dashboard** — Progress ring, elapsed time, speed metrics, and ETA
-- **Pause & resume** — Pause mid-scrape and resume from the exact position
-- **Bilingual UI** — Full English and Arabic (RTL) support
-- **Dark mode** — Toggle between light and dark themes
+- **Automatic pagination** — URL-based background pagination for ausbildung.de and azubi.de, with live DOM fallbacks
+- **Deduplication** — Duplicate emails and duplicate company+address pairs are automatically filtered
+- **Real-time dashboard** — Progress ring, elapsed time, scraping speed (leads/min), and real-time ETA
+- **Pause & resume** — Pause mid-scrape and resume from the exact position across tab reloads
+- **Multilingual UI** — Full English, German, French, and Arabic (RTL) localization
+- **Theming** — Dark mode, light mode, and system auto-detection
+- **Excel & CSV Export** — Download formatted `.xlsx` workbooks via SheetJS or UTF-8 CSV with BOM, plus 1-click email list copy
+- **Session History** — Keep logs of previous extraction runs and re-download datasets anytime
 - **State persistence** — Scraped data is stored in `chrome.storage.local` and survives popup close/reopen
 
 ---
@@ -190,12 +192,14 @@ Exported files are named `autoazubi_leads_YYYY-MM-DD.csv` with the following sch
 | --- | --- |
 | **Captcha Sound** | Plays an audio alert every 4 seconds when a CAPTCHA is detected on Arbeitsagentur |
 | **Finish Sound** | Plays an audio alert when scraping completes |
+| **Auto-Export on Finish** | Automatically triggers Excel (.xlsx) download upon reaching target limit |
+| **Deep Email Lookup** | Discovers company websites and crawls Impressum/Kontakt pages for emails. Requests dynamic host permissions at runtime via `chrome.permissions.request()` |
 
 ---
 
 ## 🌍 Localization
 
-The popup UI supports **English** and **Arabic (RTL)**. Toggle between languages using the **EN** / **عربي** buttons in the header.
+The popup UI supports **English**, **German (Deutsch)**, **French (Français)**, and **Arabic (العربية with full RTL layout)**. Toggle between languages in the Settings accordion dropdown or quick language buttons.
 
 ---
 
@@ -204,16 +208,24 @@ The popup UI supports **English** and **Arabic (RTL)**. Toggle between languages
 ```
 autoAzubi/
 ├── manifest.json             # Chrome extension manifest (MV3)
-├── popup.html                # Popup UI layout
-├── popup.js                  # Popup logic, i18n, state management, CSV export
-├── styles.css                # UI styles (light/dark themes)
-├── background.js             # Service worker — fetch proxies for ISO-8859-1 & UTF-8 encoding
-├── utils.js                  # Shared utility functions
-├── content_script.js         # Scraper: arbeitsagentur.de
-├── ausbildung_script.js      # Scraper: ausbildung.de (URL-based pagination)
-├── aubiplus_script.js        # Scraper: aubi-plus.de
-├── azubi_script.js           # Scraper: azubi.de (URL-based pagination)
-├── gmaps_script.js           # Scraper: DasÖrtliche.de + Impressum/Kontakt fallback
+├── popup.html                # Popup UI layout (Jobs, Google Maps, History tabs)
+├── popup.js                  # Main popup controller & event coordinator
+├── popup_csv.js              # Excel (.xlsx via SheetJS) & CSV export + clipboard copy
+├── popup_gmaps.js            # Google Maps query builder & German city autocomplete
+├── popup_history.js          # Session history logging & re-export UI
+├── popup_i18n.js             # Translations dictionary (EN, DE, FR, AR)
+├── popup_metrics.js          # Telemetry module (leads/min, elapsed time, ETA)
+├── popup_onboarding.js       # First-run interactive tutorial
+├── popup_toast.js            # Floating notification toasts
+├── styles.css                # Design system (dark/light themes, animations)
+├── background.js             # Service worker: SSRF-hardened fetch proxies & badge text
+├── utils.js                  # Shared core: 9-tier email extractor, Impressum crawler, DOM helpers
+├── arbeitsagentur_script.js   # Scraper: arbeitsagentur.de (modal navigation & DOM card iteration)
+├── ausbildung_script.js      # Scraper: ausbildung.de (background URL pagination)
+├── aubiplus_script.js        # Scraper: aubi-plus.de (5-item concurrent batching)
+├── azubi_script.js           # Scraper: azubi.de (background URL pagination)
+├── gmaps_script.js           # Scraper: DasÖrtliche.de + Impressum crawler via Google Maps
+├── xlsx.mini.min.js          # Vendor SheetJS mini bundle for Excel workbook creation
 ├── captcha.mp3               # CAPTCHA detection alert sound
 ├── finished.mp3              # Scraping completion sound
 └── icons/
@@ -232,13 +244,14 @@ autoAzubi/
 
 | Area | Details |
 | --- | --- |
+| **Unified Base Scraper** | All scrapers extend `BaseScraper` in `utils.js`, providing centralized session recovery, pause/resume loops, concurrency guards, email deduplication, and atomic progress broadcasts |
 | **Pagination** | Ausbildung.de and Azubi.de use URL-based pagination (`?page=N`) — pages are fetched directly via `fetch()` with session cookies, no DOM interaction required |
 | **Email extraction** | 9 regex strategies on raw HTML: plain text, obfuscated (`[at]`, `(dot)`), entity-encoded, `data-email` attributes, and `onclick`-embedded patterns. Avoids `DOMParser` to prevent `mailto:` links resolving to `chrome-extension://` URLs |
-| **Impressum crawling** | When no email is found on DasÖrtliche, the scraper extracts the company's website URL and fetches `/impressum`, `/kontakt`, and `/imprint` pages with a 5-second timeout per request |
+| **Impressum crawling** | When no email is found on job cards or directory pages, optional Deep Email Lookup crawls company websites (`/impressum`, `/kontakt`) with a 5-second timeout |
 | **Address extraction** | Uses JSON-LD structured data (`application/ld+json`) as primary source, with DOM selector fallbacks |
 | **Request throttling** | 100 ms between detail page fetches, 200 ms between list pages — network round-trip provides additional natural throttling |
 | **Fetch timeout** | External website fetches abort after 5 seconds to prevent blocking on slow or unresponsive sites |
-| **State persistence** | All scraped data is stored in `chrome.storage.local` — data persists across popup close/reopen cycles |
+| **State persistence** | All scraped data is stored in `chrome.storage.local` — data persists across popup close/reopen cycles and tab refreshes |
 | **Encoding support** | DasÖrtliche scraping runs via the service worker fetch proxy (required for ISO-8859-1 encoding); external website crawling uses a separate UTF-8 fetch proxy |
 
 </details>

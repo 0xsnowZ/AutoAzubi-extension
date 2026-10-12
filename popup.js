@@ -200,10 +200,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   const gmapsCity = document.getElementById("gmaps-city");
   const gmapsSearchBtn = document.getElementById("gmaps-search-btn");
 
-  // Settings
   const notifyCaptchaCheckbox = document.getElementById("notify-captcha");
   const notifyFinishCheckbox = document.getElementById("notify-finish");
   const autoExportCheckbox = document.getElementById("auto-export");
+  const deepEmailLookupCheckbox = document.getElementById("deep-email-lookup");
   const initialBtns = document.getElementById("initial-btns");
   const ongoingBtns = document.getElementById("ongoing-btns");
 
@@ -379,6 +379,22 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (autoExportCheckbox) {
           autoExportCheckbox.checked = result.autoExport === true;
         }
+        if (deepEmailLookupCheckbox) {
+          if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.contains) {
+            chrome.permissions.contains(
+              { origins: ["http://*/*", "https://*/*"] },
+              (hasPerm) => {
+                const storedPref = result.deepEmailLookup !== false;
+                deepEmailLookupCheckbox.checked = hasPerm && storedPref;
+                if (!hasPerm && result.deepEmailLookup) {
+                  chrome.storage.local.set({ deepEmailLookup: false });
+                }
+              }
+            );
+          } else {
+            deepEmailLookupCheckbox.checked = result.deepEmailLookup === true;
+          }
+        }
 
         if (result.scrapedData) {
           countDisplay.innerText = result.scrapedData.length;
@@ -461,7 +477,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       notifyCaptcha: notifyCaptchaCheckbox.checked,
       notifyFinish: notifyFinishCheckbox.checked,
       autoExport: autoExportCheckbox ? autoExportCheckbox.checked : false,
-      deepEmailLookup: true,
+      deepEmailLookup: deepEmailLookupCheckbox ? deepEmailLookupCheckbox.checked : false,
     };
   }
 
@@ -512,7 +528,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             activityLog.classList.add("active");
           }
           try {
-            let scriptToInject = "content_script.js";
+            let scriptToInject = "arbeitsagentur_script.js";
             if (
               currTab.url &&
               ((currTab.url.includes("google.") && currTab.url.includes("map")) ||
@@ -576,6 +592,42 @@ document.addEventListener("DOMContentLoaded", async () => {
   notifyFinishCheckbox.addEventListener("change", saveSettings);
   if (autoExportCheckbox) {
     autoExportCheckbox.addEventListener("change", saveSettings);
+  }
+  if (deepEmailLookupCheckbox) {
+    deepEmailLookupCheckbox.addEventListener("change", () => {
+      if (deepEmailLookupCheckbox.checked) {
+        // Request dynamic host permissions for external website crawling
+        if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.request) {
+          chrome.permissions.request(
+            { origins: ["http://*/*", "https://*/*"] },
+            (granted) => {
+              if (granted) {
+                chrome.storage.local.set({ deepEmailLookup: true });
+                syncSettings();
+                showToast(
+                  toastContainer,
+                  i18n[currentLang]?.deepEmailPermissionGranted || "Website permissions granted",
+                  "success"
+                );
+              } else {
+                deepEmailLookupCheckbox.checked = false;
+                chrome.storage.local.set({ deepEmailLookup: false });
+                syncSettings();
+                showToast(
+                  toastContainer,
+                  i18n[currentLang]?.deepEmailPermissionDenied || "Permissions required for deep lookup",
+                  "warning"
+                );
+              }
+            }
+          );
+        } else {
+          saveSettings();
+        }
+      } else {
+        saveSettings();
+      }
+    });
   }
 
   function handleLimitUpdate() {

@@ -280,11 +280,12 @@ function extractEmailFromHtml(rawHtml) {
 // ─── Company Extraction (JSON-LD → DOM fallback) ─────────────────────────────────
 
 function extractCompanyFromDoc(doc) {
-  // Priority 1: JSON-LD structured data (supports standard and @graph trees)
+  // Priority 1: JSON-LD structured data (supports standard, @graph trees, and malformed JSON recovery)
   const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
   for (const script of scripts) {
+    const rawText = script.textContent || "";
     try {
-      const data = JSON.parse(script.textContent);
+      const data = JSON.parse(rawText);
       const items = Array.isArray(data)
         ? data
         : data["@graph"] || [data];
@@ -296,7 +297,15 @@ function extractCompanyFromDoc(doc) {
           return item.name.trim();
         }
       }
-    } catch (e) {} // Malformed JSON, skip
+    } catch (e) {
+      // Malformed JSON fallback (e.g. unescaped newlines in description on azubi.de / aubi-plus.de)
+      const orgMatch = rawText.match(/"hiringOrganization"\s*:\s*\{[^}]*"name"\s*:\s*"([^"]+)"/i);
+      if (orgMatch && orgMatch[1]) {
+        return orgMatch[1]
+          .replace(/\\u[\da-fA-F]{4}/g, (m) => String.fromCharCode(parseInt(m.slice(2), 16)))
+          .trim();
+      }
+    }
   }
 
   // Priority 2: DOM selectors (broadest set, covers ausbildung.de + azubi.de)
@@ -311,6 +320,14 @@ function extractCompanyFromDoc(doc) {
     '[class*="corporation"]',
     '[itemprop="name"]',
     '[class*="hiring-organization"]',
+    "h2.company-header",
+    ".company-header a",
+    ".company-header",
+    "[data-company]",
+    ".listing-company",
+    ".job-company",
+    ".company a",
+    ".company",
   ];
   for (const sel of selectors) {
     const el = doc.querySelector(sel);
@@ -319,17 +336,29 @@ function extractCompanyFromDoc(doc) {
       if (text && text.length < 120) return text;
     }
   }
+
+  // Priority 3: Title regex fallback (e.g. "... bei Deutsche Bahn AG in Frankfurt ...")
+  const titleEl = doc.querySelector("title") || doc.querySelector("h1");
+  if (titleEl) {
+    const titleText = titleEl.textContent.trim();
+    const beiMatch = titleText.match(/\s+bei\s+([^|–—-]+?)(?:\s+in\s+|\s+zu\s+|\s+ab\s+|$)/i);
+    if (beiMatch && beiMatch[1] && beiMatch[1].trim().length < 120) {
+      return beiMatch[1].trim();
+    }
+  }
+
   return "";
 }
 
 // ─── Address Extraction (JSON-LD → DOM fallback) ─────────────────────────────────
 
 function extractAddressFromDoc(doc) {
-  // Priority 1: JSON-LD structured data (supports standard and @graph trees)
+  // Priority 1: JSON-LD structured data (supports standard, @graph trees, and malformed JSON recovery)
   const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
   for (const script of scripts) {
+    const rawText = script.textContent || "";
     try {
-      const data = JSON.parse(script.textContent);
+      const data = JSON.parse(rawText);
       const items = Array.isArray(data)
         ? data
         : data["@graph"] || [data];
@@ -371,7 +400,15 @@ function extractAddressFromDoc(doc) {
           if (parts.length) return parts.join(", ");
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      // Regex fallback for malformed JSON-LD
+      const street = (rawText.match(/"streetAddress"\s*:\s*"([^"]+)"/) || [])[1] || "";
+      const postal = (rawText.match(/"postalCode"\s*:\s*"([^"]+)"/) || [])[1] || "";
+      const locality = (rawText.match(/"addressLocality"\s*:\s*"([^"]+)"/) || [])[1] || "";
+      if (street || postal || locality) {
+        return [street, [postal, locality].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+      }
+    }
   }
 
   // Priority 2: itemprop selectors (schema.org microdata)
@@ -1082,6 +1119,383 @@ function triggerAutoExport(data, settings) {
   return false;
 }
 
+// ─── Base Scraper Class ──────────────────────────────────────────────────────────
+
+/**
+ * Unified Base Scraper Class
+ * Provides shared state, persistence, event handling, pause/resume loops,
+ * deduplication, and finish hooks for all portal content scripts.
+ */
+class BaseScraper {
+  /**
+   * @param {Object} options
+   * @param {string} options.portalSource - Portal name (e.g. 'Ausbildung.de')
+   * @param {string} [options.sessionKey] - Storage key for session recovery
+   */
+  constructor(options = {}) {
+    this.portalSource = options.portalSource || "Unknown";
+    this.sessionKey = options.sessionKey || `${this.portalSource.toLowerCase().replace(/[^a-z]/g, "")}ScrapingSession`;
+
+    this.isScraping = false;
+    this.isPaused = false;
+    this._isScrapingLoopActive = false;
+    this.scrapedData = [];
+    this.portalCount = 0;
+    this.targetLimit = 50;
+    this.processedHits = 0;
+    this.session = null;
+
+    this.finishedSound = typeof Audio !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL
+      ? new Audio(chrome.runtime.getURL("finished.mp3"))
+      : null;
+
+    this.settings = {
+      notifyCaptcha: false,
+      notifyFinish: true,
+      autoExport: false,
+      deepEmailLookup: false,
+    };
+  }
+
+  /**
+   * Initialize state from chrome.storage.local and attach message handlers.
+   */
+  async init() {
+    const keys = [
+      "scrapedData",
+      this.sessionKey,
+      "notifyCaptcha",
+      "notifyFinish",
+      "autoExport",
+      "deepEmailLookup",
+    ];
+
+    const result = await StorageHelper.get(keys);
+    if (result.scrapedData) {
+      this.scrapedData = result.scrapedData;
+      this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+    }
+
+    if (result.notifyCaptcha !== undefined) this.settings.notifyCaptcha = result.notifyCaptcha === true;
+    if (result.notifyFinish !== undefined) this.settings.notifyFinish = result.notifyFinish !== false;
+    if (result.autoExport !== undefined) this.settings.autoExport = result.autoExport === true;
+    if (result.deepEmailLookup !== undefined) this.settings.deepEmailLookup = result.deepEmailLookup === true;
+
+    this.attachMessageListener();
+
+    const session = result[this.sessionKey];
+    if (session) {
+      this.session = session;
+      await this.onSessionRecovered(session);
+    }
+    return this;
+  }
+
+  /**
+   * Hook called when an active session is found in storage.
+   */
+  async onSessionRecovered(session) {
+    this.targetLimit = session.targetLimit || session.limit || 50;
+    this.processedHits = session.processedHits || 0;
+    this.isScraping = session.isScraping || false;
+    this.isPaused = session.isPaused || false;
+
+    if (this.isScraping && !this.isPaused) {
+      console.log(`[${this.portalSource}] Auto-resuming session: ${this.portalCount}/${this.targetLimit} leads.`);
+      this.start(this.targetLimit, false);
+    }
+  }
+
+  /**
+   * Start or restart scraping.
+   */
+  async start(limit = 50, reset = false) {
+    if (this._isScrapingLoopActive) {
+      this.targetLimit = limit || 50;
+      this.isPaused = false;
+      return;
+    }
+
+    this.isScraping = true;
+    this.isPaused = false;
+    this.targetLimit = limit || 50;
+    await StorageHelper.setMultiple({ isScraping: true, isPaused: false });
+
+    if (reset) {
+      this.scrapedData = [];
+      this.portalCount = 0;
+      this.processedHits = 0;
+      await this.clearSession();
+      await StorageHelper.set("scrapedData", []);
+    } else {
+      const fresh = await StorageHelper.get(["scrapedData"]);
+      if (fresh.scrapedData) {
+        this.scrapedData = fresh.scrapedData;
+      }
+      this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+    }
+
+    this._isScrapingLoopActive = true;
+    try {
+      await this.scrape();
+    } catch (err) {
+      console.error(`[${this.portalSource}] Scraping error:`, err);
+      this.stop();
+      safeSendMessage({ action: "error", message: String(err) });
+    } finally {
+      this._isScrapingLoopActive = false;
+    }
+  }
+
+  /**
+   * Abstract scraping routine to be implemented by subclass.
+   */
+  async scrape() {
+    throw new Error("scrape() must be implemented by subclass");
+  }
+
+  /**
+   * Pause scraping.
+   */
+  pause() {
+    this.isPaused = true;
+    StorageHelper.setMultiple({ isPaused: true });
+    this.saveSession();
+  }
+
+  /**
+   * Resume scraping.
+   */
+  resume() {
+    this.isPaused = false;
+    StorageHelper.setMultiple({ isPaused: false });
+    this.saveSession();
+    if (this.isScraping && !this._isScrapingLoopActive) {
+      this.start(this.targetLimit, false);
+    }
+  }
+
+  /**
+   * Stop scraping and persist current data.
+   */
+  stop() {
+    this.isScraping = false;
+    this.isPaused = false;
+    this.clearSession();
+    StorageHelper.set("scrapedData", this.scrapedData);
+    StorageHelper.setMultiple({ isScraping: false, isPaused: false });
+    safeSendMessage({ action: "stopped" });
+  }
+
+  /**
+   * Reset data and session.
+   */
+  reset() {
+    this.isScraping = false;
+    this.isPaused = false;
+    this.scrapedData = [];
+    this.portalCount = 0;
+    this.processedHits = 0;
+    this.clearSession();
+    StorageHelper.setMultiple({ scrapedData: [], isScraping: false, isPaused: false });
+  }
+
+  /**
+   * Check if scraping can continue.
+   */
+  canContinue() {
+    return this.isScraping && this.portalCount < this.targetLimit;
+  }
+
+  /**
+   * Wait while paused. Returns false if scraping was stopped during pause.
+   */
+  async waitIfPaused(sleepMs = 300) {
+    while (this.isPaused) {
+      await sleep(sleepMs);
+      if (!this.isScraping) return false;
+    }
+    return this.isScraping;
+  }
+
+  /**
+   * Save session metadata atomically.
+   */
+  async saveSession(extra = {}) {
+    return StorageHelper.setMultiple({
+      scrapedData: this.scrapedData,
+      [this.sessionKey]: {
+        targetLimit: this.targetLimit,
+        processedHits: this.processedHits,
+        isScraping: this.isScraping,
+        isPaused: this.isPaused,
+        ...extra,
+      },
+    });
+  }
+
+  /**
+   * Clear session metadata from storage.
+   */
+  async clearSession() {
+    return StorageHelper.remove(this.sessionKey);
+  }
+
+  /**
+   * Read session metadata from storage.
+   */
+  async loadSession() {
+    const res = await StorageHelper.get([this.sessionKey]);
+    return res[this.sessionKey] || null;
+  }
+
+  /**
+   * Add a lead atomically with deduplication and progress broadcast.
+   * @param {Object} lead - Lead object
+   * @param {boolean} [persist=true] - Whether to immediately write scrapedData to storage
+   * @returns {boolean} True if lead was added, false if duplicate or limit reached
+   */
+  addLead(lead, persist = true) {
+    if (!lead || !lead.email) return false;
+
+    const isDuplicate = isDuplicateEmail(this.scrapedData, lead.email);
+    if (!isDuplicate && this.portalCount < this.targetLimit) {
+      const record = {
+        ...lead,
+        source: this.portalSource,
+        extractedAt: lead.extractedAt || new Date().toISOString(),
+      };
+      this.scrapedData.push(record);
+      this.portalCount++;
+      if (persist) {
+        StorageHelper.set("scrapedData", this.scrapedData);
+      }
+      safeSendMessage({
+        action: "progress",
+        count: this.scrapedData.length,
+        portalCount: this.portalCount,
+        currentTitle: lead.company ? `✓ ${lead.company}` : "Lead found",
+      });
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Broadcast progress update to popup.
+   */
+  sendProgress(title, status = null) {
+    safeSendMessage({
+      action: "progress",
+      count: this.scrapedData.length,
+      portalCount: this.portalCount,
+      currentTitle: title,
+      ...(status ? { status } : {}),
+    });
+  }
+
+  /**
+   * Complete scraping session.
+   */
+  finish(extra = {}) {
+    if (this.settings.notifyFinish) {
+      playAudioSafely(this.finishedSound);
+    }
+    this.isScraping = false;
+    this.isPaused = false;
+    this.clearSession();
+    StorageHelper.setMultiple({
+      scrapedData: this.scrapedData,
+      isScraping: false,
+      isPaused: false,
+    });
+    const autoExported = triggerAutoExport(this.scrapedData, this.settings);
+    safeSendMessage({
+      action: "finished",
+      count: this.scrapedData.length,
+      portalCount: this.portalCount,
+      totalChecked: this.processedHits || this.portalCount,
+      autoExported,
+      ...extra,
+    });
+  }
+
+  /**
+   * Count total results on current portal page (subclasses can override).
+   */
+  async countResults() {
+    return "?";
+  }
+
+  /**
+   * Wire up standard message listeners.
+   */
+  attachMessageListener() {
+    chrome.runtime.onMessage.addListener(
+      createScraperMessageHandler(
+        () => ({ isScraping: this.isScraping, isPaused: this.isPaused }),
+        {
+          onSettings: (s) => {
+            this.settings = { ...this.settings, ...s };
+            StorageHelper.setMultiple(this.settings);
+          },
+          onUpdateLimit: (limit) => {
+            this.targetLimit = limit;
+          },
+          onPause: () => {
+            this.pause();
+          },
+          onResume: () => {
+            this.resume();
+          },
+          onStop: () => {
+            this.stop();
+          },
+          stop: (request, sendResponse) => {
+            this.stop();
+            sendResponse({ status: "stopped" });
+          },
+          start: (request, sendResponse) => {
+            const limit = request.limit || this.targetLimit || 50;
+            const reset = Boolean(request.reset);
+            this.start(limit, reset);
+            sendResponse({ status: "started" });
+          },
+          reset: (request, sendResponse) => {
+            this.reset();
+            sendResponse({ status: "reset" });
+          },
+          getData: async (request, sendResponse) => {
+            const fresh = await StorageHelper.get(["scrapedData"]);
+            if (fresh.scrapedData) {
+              this.scrapedData = fresh.scrapedData;
+            }
+            sendResponse({ data: this.scrapedData });
+          },
+          getInitialInfo: async (request, sendResponse) => {
+            const fresh = await StorageHelper.get(["scrapedData"]);
+            if (fresh.scrapedData) {
+              this.scrapedData = fresh.scrapedData;
+            }
+            const total = await Promise.resolve(this.countResults());
+            this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+            sendResponse({
+              total,
+              scrapedCount: this.portalCount,
+              isScraping: this.isScraping,
+              isPaused: this.isPaused,
+            });
+          },
+          countResults: async (request, sendResponse) => {
+            const total = await Promise.resolve(this.countResults());
+            sendResponse({ total });
+          },
+        }
+      )
+    );
+  }
+}
+
 // ─── Module Export for Node Unit Tests ──────────────────────────────────────────
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
@@ -1099,5 +1513,6 @@ if (typeof module !== "undefined" && module.exports) {
     resolveHref,
     triggerAutoExport,
     createScraperMessageHandler,
+    BaseScraper,
   };
 }

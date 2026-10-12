@@ -13,7 +13,9 @@
     "*://*.google.de/maps/*",
     "*://maps.google.com/*",
     "*://maps.google.de/*",
-    "*://www.dasoertliche.de/*",
+    "*://www.dasoertliche.de/*"
+  ],
+  "optional_host_permissions": [
     "http://*/*",
     "https://*/*"
   ],
@@ -48,7 +50,7 @@
   "content_scripts": [
     {
       "matches": ["*://*.arbeitsagentur.de/*"],
-      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "content_script.js"]
+      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "arbeitsagentur_script.js"]
     },
     {
       "matches": ["*://*.ausbildung.de/*"],

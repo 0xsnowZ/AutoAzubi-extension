@@ -55,12 +55,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === "fetch_text_utf8") {
-    // For crawlWebsiteForEmail, allow any URL since we're following links from known sites
-    // But still validate it's a proper HTTP(S) URL
+    // For crawlWebsiteForEmail, allow external public URLs
+    // Validate protocol and reject localhost/private IP targets (SSRF protection)
     try {
       const parsed = new URL(request.url);
       if (!["http:", "https:"].includes(parsed.protocol)) {
         sendResponse({ success: false, error: "Invalid protocol" });
+        return;
+      }
+      const hostname = parsed.hostname.toLowerCase();
+      const isLoopback = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "0.0.0.0";
+      const isPrivateIp = /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|169\.254\.)/.test(hostname);
+      if (isLoopback || isPrivateIp) {
+        sendResponse({ success: false, error: "Internal or private network URLs are prohibited" });
         return;
       }
     } catch {
@@ -68,29 +75,37 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       return;
     }
 
-    // UTF-8 fetch for external websites (Impressum, Kontakt pages, etc.)
-    // 3-second timeout to avoid blocking on slow/unresponsive sites
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3000);
+    // Verify optional host permissions are granted before fetching external sites
+    chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] }, (hasPerm) => {
+      if (!hasPerm) {
+        sendResponse({ success: false, error: "Optional host permissions not granted. Enable Deep Email Lookup in settings." });
+        return;
+      }
 
-    fetch(request.url, {
-      signal: controller.signal,
-      headers: {
-        Accept:
-          "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "de-DE,de;q=0.9,en;q=0.5",
-      },
-    })
-      .then((res) => {
-        clearTimeout(timeoutId);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.text();
+      // UTF-8 fetch for external websites (Impressum, Kontakt pages, etc.)
+      // 3-second timeout to avoid blocking on slow/unresponsive sites
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 3000);
+
+      fetch(request.url, {
+        signal: controller.signal,
+        headers: {
+          Accept:
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "de-DE,de;q=0.9,en;q=0.5",
+        },
       })
-      .then((text) => sendResponse({ success: true, text: text }))
-      .catch((err) => {
-        clearTimeout(timeoutId);
-        sendResponse({ success: false, error: err.toString() });
-      });
+        .then((res) => {
+          clearTimeout(timeoutId);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.text();
+        })
+        .then((text) => sendResponse({ success: true, text: text }))
+        .catch((err) => {
+          clearTimeout(timeoutId);
+          sendResponse({ success: false, error: err.toString() });
+        });
+    });
     return true; // async response
   }
 
