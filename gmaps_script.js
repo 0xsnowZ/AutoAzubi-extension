@@ -17,7 +17,16 @@ class GMapsScraper extends BaseScraper {
    * Extract search query keyword and city from Google Maps URL or stored params.
    */
   extractKwAndCity() {
-    const urlParams = new URLSearchParams(window.location.search);
+    let searchStr = "";
+    let pathname = "";
+    try {
+      if (typeof window !== "undefined" && window.location) {
+        searchStr = window.location.search || "";
+        pathname = window.location.pathname || (new URL(window.location.href).pathname);
+      }
+    } catch (e) {}
+
+    const urlParams = new URLSearchParams(searchStr);
     const query = urlParams.get("query") || "";
 
     let keyword = "";
@@ -27,8 +36,16 @@ class GMapsScraper extends BaseScraper {
     if (inIndex !== -1) {
       keyword = query.substring(0, inIndex).trim();
       city = query.substring(inIndex + 4).trim();
-    } else {
-      const parts = window.location.pathname.split("/");
+    } else if (query) {
+      const lastSpace = query.lastIndexOf(" ");
+      if (lastSpace !== -1) {
+        keyword = query.substring(0, lastSpace).trim();
+        city = query.substring(lastSpace + 1).trim();
+      } else {
+        keyword = query.trim();
+      }
+    } else if (pathname) {
+      const parts = pathname.split("/");
       const searchIndex = parts.indexOf("search");
       if (searchIndex !== -1 && parts[searchIndex + 1]) {
         const decodedSearch = decodeURIComponent(
@@ -38,6 +55,14 @@ class GMapsScraper extends BaseScraper {
         if (pathInIndex !== -1) {
           keyword = decodedSearch.substring(0, pathInIndex).trim();
           city = decodedSearch.substring(pathInIndex + 4).trim();
+        } else {
+          const lastSpace = decodedSearch.lastIndexOf(" ");
+          if (lastSpace !== -1) {
+            keyword = decodedSearch.substring(0, lastSpace).trim();
+            city = decodedSearch.substring(lastSpace + 1).trim();
+          } else {
+            keyword = decodedSearch.trim();
+          }
         }
       }
     }
@@ -116,47 +141,61 @@ class GMapsScraper extends BaseScraper {
 
     const doc = parseHtml(rawHtml);
 
-    // Strategy 1: Look for .hitlnk_www or .www links
-    const wwwLink = doc.querySelector(
-      ".hitlnk_www, .hitlnk_homepage, a.hitlnk_www_detail"
-    );
-    if (wwwLink) {
-      const href =
-        wwwLink.getAttribute("href") || wwwLink.getAttribute("data-href") || "";
-      if (href && !href.includes("dasoertliche.de")) return href;
-    }
+    if (doc) {
+      // Strategy 1: Look for .hitlnk_www or .www links
+      const wwwLink = doc.querySelector(
+        ".hitlnk_www, .hitlnk_homepage, a.hitlnk_www_detail, a.website_link"
+      );
+      if (wwwLink) {
+        const href =
+          wwwLink.getAttribute("href") || wwwLink.getAttribute("data-href") || "";
+        if (href && !href.includes("dasoertliche.de")) return href;
+      }
 
-    // Strategy 2: Look for links with "Website" or "Webseite" text
-    const allLinks = doc.querySelectorAll("a");
-    for (const link of allLinks) {
-      const text = link.textContent.trim().toLowerCase();
-      const href = link.getAttribute("href") || "";
-      if (
-        (text.includes("website") ||
-          text.includes("webseite") ||
-          text.includes("homepage") ||
-          text.includes("www")) &&
-        href.startsWith("http") &&
-        !href.includes("dasoertliche.de")
-      ) {
-        return href;
+      // Strategy 2: Look for links with "Website" or "Webseite" text
+      const allLinks = doc.querySelectorAll("a");
+      for (const link of allLinks) {
+        const text = (link.textContent || "").trim().toLowerCase();
+        const href = link.getAttribute("href") || "";
+        if (
+          (text.includes("website") ||
+            text.includes("webseite") ||
+            text.includes("homepage") ||
+            text.includes("www")) &&
+          href.startsWith("http") &&
+          !href.includes("dasoertliche.de")
+        ) {
+          return href;
+        }
       }
     }
 
     // Strategy 3: Regex on raw HTML for external URLs in specific containers
-    const urlMatch = rawHtml.match(
-      /class="[^"]*(?:www|homepage|website)[^"]*"[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"/i
-    );
+    const urlMatch =
+      rawHtml.match(
+        /class="[^"]*(?:www|homepage|website)[^"]*"[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"/i
+      ) ||
+      rawHtml.match(
+        /href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"[^>]*class="[^"]*(?:www|homepage|website)[^"]*"/i
+      );
     if (urlMatch) return urlMatch[1];
 
     // Strategy 4: Look for external links in the detail content area
-    const detailContent = doc.querySelector(".detail, .detailblock, #detail");
-    if (detailContent) {
-      const extLink = detailContent.querySelector(
-        'a[href^="http"]:not([href*="dasoertliche.de"])'
-      );
-      if (extLink) return extLink.getAttribute("href");
+    if (doc) {
+      const detailContent = doc.querySelector(".detail, .detailblock, #detail, .detail_links");
+      if (detailContent) {
+        const extLink = detailContent.querySelector(
+          'a[href^="http"]:not([href*="dasoertliche.de"])'
+        );
+        if (extLink) return extLink.getAttribute("href");
+      }
     }
+
+    // Strategy 5: Generic external URL link fallback on raw HTML
+    const genericLink = rawHtml.match(
+      /<a[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de|www\.google|schema\.org)[^"]+)"[^>]*>(?:[^<]*(?:website|webseite|homepage|zur webseite)[^<]*)<\/a>/i
+    );
+    if (genericLink) return genericLink[1];
 
     return "";
   }
@@ -243,21 +282,24 @@ class GMapsScraper extends BaseScraper {
             email = extractEmailFromHtml(rawHtml);
             websiteUrl = this.extractWebsiteUrl(rawHtml);
 
-            if (!email && this.settings.deepEmailLookup && websiteUrl) {
-              email = await crawlWebsiteForEmailWithTimeout(websiteUrl);
+            if (!email && websiteUrl) {
+              email = await this.fallbackDeepEmailLookup(websiteUrl, "GMaps");
             }
           }
         }
 
         if (email) {
-          this.addLead({
-            company,
-            address,
-            phone,
-            email,
-            link: detailUrl,
-            website: websiteUrl || "",
-          });
+          this.addLead(
+            {
+              company,
+              address,
+              phone,
+              email,
+              link: detailUrl,
+              website: websiteUrl || "",
+            },
+            false
+          );
         }
       }
     } catch (e) {
@@ -401,5 +443,11 @@ class GMapsScraper extends BaseScraper {
 }
 
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
-const gmapsScraper = new GMapsScraper();
-gmapsScraper.init();
+if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
+  const gmapsScraper = new GMapsScraper();
+  gmapsScraper.init();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { GMapsScraper };
+}

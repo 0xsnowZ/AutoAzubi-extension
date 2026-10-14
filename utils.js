@@ -40,7 +40,15 @@ function decodeHtmlEntities(str) {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&#039;/g, "'")
+    .replace(/&#39;|&#039;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&auml;/g, "ä")
+    .replace(/&ouml;/g, "ö")
+    .replace(/&uuml;/g, "ü")
+    .replace(/&Auml;/g, "Ä")
+    .replace(/&Ouml;/g, "Ö")
+    .replace(/&Uuml;/g, "Ü")
+    .replace(/&szlig;/g, "ß")
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
 }
@@ -128,9 +136,16 @@ const StorageHelper = {
  * @returns {boolean} True if duplicate
  */
 function isDuplicateEmail(data, email) {
-  if (!email || !data || data.length === 0) return false;
+  if (!email || !data) return false;
   const normalized = String(email).trim().toLowerCase();
-  return data.some((d) => d && d.email && String(d.email).trim().toLowerCase() === normalized);
+  if (data instanceof Set) {
+    return data.has(normalized);
+  }
+  if (Array.isArray(data)) {
+    if (data.length === 0) return false;
+    return data.some((d) => d && d.email && String(d.email).trim().toLowerCase() === normalized);
+  }
+  return false;
 }
 
 // ─── Sleep ───────────────────────────────────────────────────────────────────────
@@ -249,7 +264,7 @@ function extractEmailFromHtml(rawHtml) {
       .replace(/<[^>]+>/g, " ");
     const matches =
       visibleText.match(
-        /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}/g,
+        /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}/g,
       ) || [];
     for (const m of matches) {
       if (!/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|webp|ico)$/i.test(m)) {
@@ -261,15 +276,13 @@ function extractEmailFromHtml(rawHtml) {
 
   // Clean up: decode remaining HTML entities
   if (email && /&#\d+;|&\w+;/.test(email)) {
-    const textarea = document.createElement("textarea");
-    textarea.innerHTML = email;
-    email = textarea.value.trim();
+    email = decodeHtmlEntities(email).trim();
   }
 
   // Final validation
   if (
     email &&
-    !/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/.test(email)
+    !/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/.test(email)
   ) {
     email = "";
   }
@@ -764,8 +777,9 @@ const crawledDomains = new Map(); // domain -> email or ''
  * @param {string} websiteUrl - Company website URL
  * @returns {Promise<string>} - Extracted email or ""
  */
-async function crawlWebsiteForEmail(websiteUrl) {
+async function crawlWebsiteForEmail(websiteUrl, signal = null) {
   if (!websiteUrl) return "";
+  if (signal && signal.aborted) return "";
 
   try {
     let rawUrl = websiteUrl.trim();
@@ -778,6 +792,7 @@ async function crawlWebsiteForEmail(websiteUrl) {
 
     // Step 1: Check the landing page / homepage first (email often in footer)
     const homeUrl = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
+    if (signal && signal.aborted) return "";
     const homeResp = await chrome.runtime.sendMessage({
       action: "fetch_text_utf8",
       url: homeUrl,
@@ -793,6 +808,7 @@ async function crawlWebsiteForEmail(websiteUrl) {
 
     // If the provided URL was a deep subpage, also check the root homepage
     if (origin + "/" !== homeUrl) {
+      if (signal && signal.aborted) return "";
       const originResp = await chrome.runtime.sendMessage({
         action: "fetch_text_utf8",
         url: origin + "/",
@@ -860,6 +876,7 @@ async function crawlWebsiteForEmail(websiteUrl) {
 
     // Step 3: Try contact pages in order of priority (up to first 3 to prevent timeout)
     for (const contactUrl of uniqueContactUrls.slice(0, 3)) {
+      if (signal && signal.aborted) return "";
       console.log(`[DeepLookup] Trying contact page: ${contactUrl}`);
       const resp = await chrome.runtime.sendMessage({
         action: "fetch_text_utf8",
@@ -883,6 +900,7 @@ async function crawlWebsiteForEmail(websiteUrl) {
 /**
  * Timeout-guarded wrapper around crawlWebsiteForEmail.
  * Caches results per domain to prevent duplicate network requests.
+ * Uses AbortController to cleanly abort downstream fetches on timeout.
  *
  * @param {string} websiteUrl - Company website URL
  * @param {number} timeoutMs - Timeout in ms (default: 5000)
@@ -894,10 +912,20 @@ async function crawlWebsiteForEmailWithTimeout(websiteUrl, timeoutMs = 5000) {
     if (crawledDomains.has(domain)) {
       return crawledDomains.get(domain);
     }
+    const controller = new AbortController();
+    let timeoutId;
+    const timeoutPromise = new Promise((resolve) => {
+      timeoutId = setTimeout(() => {
+        controller.abort();
+        resolve("");
+      }, timeoutMs);
+    });
+
     const email = await Promise.race([
-      crawlWebsiteForEmail(websiteUrl),
-      new Promise((resolve) => setTimeout(() => resolve(""), timeoutMs)),
+      crawlWebsiteForEmail(websiteUrl, controller.signal),
+      timeoutPromise,
     ]);
+    clearTimeout(timeoutId);
     crawledDomains.set(domain, email);
     return email;
   } catch (e) {
@@ -1100,18 +1128,27 @@ function createScraperMessageHandler(getState, callbacks) {
 
 /**
  * Automatically export scraped leads to Excel if autoExport setting is enabled.
+ * If SheetJS / popup_csv are not yet loaded, requests on-demand injection from background worker.
  * @param {Array<Object>} data - Array of scraped lead objects
  * @param {Object} settings - Settings object containing autoExport boolean
- * @returns {boolean} True if export was triggered successfully
+ * @returns {Promise<boolean>} True if export was triggered successfully
  */
-function triggerAutoExport(data, settings) {
+async function triggerAutoExport(data, settings) {
   if (!settings || !settings.autoExport || !data || data.length === 0) {
     return false;
   }
   try {
-    if (typeof window.downloadExcel === "function") {
+    if (typeof window !== "undefined" && typeof window.downloadExcel === "function") {
       window.downloadExcel(data);
       return true;
+    }
+    // Dynamic on-demand injection via background service worker
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+      const resp = await chrome.runtime.sendMessage({ action: "inject_export_libs" });
+      if (resp && resp.success && typeof window !== "undefined" && typeof window.downloadExcel === "function") {
+        window.downloadExcel(data);
+        return true;
+      }
     }
   } catch (err) {
     console.error("[AutoAzubi] Auto-export error:", err);
@@ -1140,6 +1177,7 @@ class BaseScraper {
     this.isPaused = false;
     this._isScrapingLoopActive = false;
     this.scrapedData = [];
+    this._seenEmails = new Set();
     this.portalCount = 0;
     this.targetLimit = 50;
     this.processedHits = 0;
@@ -1174,6 +1212,11 @@ class BaseScraper {
     if (result.scrapedData) {
       this.scrapedData = result.scrapedData;
       this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+      this._seenEmails = new Set(
+        this.scrapedData
+          .filter((d) => d && d.email)
+          .map((d) => String(d.email).trim().toLowerCase())
+      );
     }
 
     if (result.notifyCaptcha !== undefined) this.settings.notifyCaptcha = result.notifyCaptcha === true;
@@ -1281,6 +1324,8 @@ class BaseScraper {
   stop() {
     this.isScraping = false;
     this.isPaused = false;
+    const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
+    if (notice) notice.remove();
     this.clearSession();
     StorageHelper.set("scrapedData", this.scrapedData);
     StorageHelper.setMultiple({ isScraping: false, isPaused: false });
@@ -1294,8 +1339,11 @@ class BaseScraper {
     this.isScraping = false;
     this.isPaused = false;
     this.scrapedData = [];
+    this._seenEmails.clear();
     this.portalCount = 0;
     this.processedHits = 0;
+    const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
+    if (notice) notice.remove();
     this.clearSession();
     StorageHelper.setMultiple({ scrapedData: [], isScraping: false, isPaused: false });
   }
@@ -1350,35 +1398,74 @@ class BaseScraper {
   }
 
   /**
-   * Add a lead atomically with deduplication and progress broadcast.
+   * Add a lead atomically with O(1) deduplication and progress broadcast.
    * @param {Object} lead - Lead object
-   * @param {boolean} [persist=true] - Whether to immediately write scrapedData to storage
+   * @param {boolean} [persist=false] - Whether to immediately write scrapedData to storage
    * @returns {boolean} True if lead was added, false if duplicate or limit reached
    */
-  addLead(lead, persist = true) {
+  addLead(lead, persist = false) {
     if (!lead || !lead.email) return false;
 
-    const isDuplicate = isDuplicateEmail(this.scrapedData, lead.email);
-    if (!isDuplicate && this.portalCount < this.targetLimit) {
-      const record = {
-        ...lead,
-        source: this.portalSource,
-        extractedAt: lead.extractedAt || new Date().toISOString(),
-      };
-      this.scrapedData.push(record);
-      this.portalCount++;
-      if (persist) {
-        StorageHelper.set("scrapedData", this.scrapedData);
-      }
-      safeSendMessage({
-        action: "progress",
-        count: this.scrapedData.length,
-        portalCount: this.portalCount,
-        currentTitle: lead.company ? `✓ ${lead.company}` : "Lead found",
-      });
-      return true;
+    const normalized = String(lead.email).trim().toLowerCase();
+    if (this._seenEmails.has(normalized)) return false;
+    if (this.portalCount >= this.targetLimit) return false;
+
+    this._seenEmails.add(normalized);
+    const record = {
+      ...lead,
+      source: this.portalSource,
+      extractedAt: lead.extractedAt || new Date().toISOString(),
+    };
+    this.scrapedData.push(record);
+    this.portalCount++;
+    if (persist) {
+      StorageHelper.set("scrapedData", this.scrapedData);
     }
-    return false;
+    safeSendMessage({
+      action: "progress",
+      count: this.scrapedData.length,
+      portalCount: this.portalCount,
+      currentTitle: lead.company ? `✓ ${lead.company}` : "Lead found",
+    });
+    return true;
+  }
+
+  /**
+   * Build URL for a specific pagination page.
+   * @param {string} baseUrl
+   * @param {number} page
+   * @param {string} [paramName="page"]
+   * @returns {string}
+   */
+  buildPageUrl(baseUrl, page, paramName = "page") {
+    const url = new URL(baseUrl);
+    if (page > 1) {
+      url.searchParams.set(paramName, page);
+    } else {
+      url.searchParams.delete(paramName);
+    }
+    return url.toString();
+  }
+
+  /**
+   * Reusable deep email lookup fallback for job cards without a direct email.
+   * @param {string} website - Company website
+   * @param {string} [contextName=""] - Context/portal name for logging
+   * @returns {Promise<string>} Extracted email or ""
+   */
+  async fallbackDeepEmailLookup(website, contextName = "") {
+    if (!this.settings.deepEmailLookup || !website) return "";
+    const prefix = contextName || this.portalSource;
+    try {
+      const email = await crawlWebsiteForEmailWithTimeout(website, 5000);
+      if (email) {
+        console.log(`[${prefix}] ✓ Deep Lookup found email: ${email} (${website})`);
+        return email;
+      }
+    } catch (e) {
+      console.warn(`[${prefix}] Deep Lookup error for ${website}:`, e);
+    }
+    return "";
   }
 
   /**
@@ -1397,7 +1484,7 @@ class BaseScraper {
   /**
    * Complete scraping session.
    */
-  finish(extra = {}) {
+  async finish(extra = {}) {
     if (this.settings.notifyFinish) {
       playAudioSafely(this.finishedSound);
     }
@@ -1409,13 +1496,13 @@ class BaseScraper {
       isScraping: false,
       isPaused: false,
     });
-    const autoExported = triggerAutoExport(this.scrapedData, this.settings);
+    const autoExported = await Promise.resolve(triggerAutoExport(this.scrapedData, this.settings));
     safeSendMessage({
       action: "finished",
       count: this.scrapedData.length,
       portalCount: this.portalCount,
       totalChecked: this.processedHits || this.portalCount,
-      autoExported,
+      autoExported: Boolean(autoExported),
       ...extra,
     });
   }

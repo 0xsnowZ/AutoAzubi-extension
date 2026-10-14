@@ -34,7 +34,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["captcha.mp3", "finished.mp3", "icons/*"],
+      "resources": ["captcha.mp3", "finished.mp3", "icons/*", "xlsx.mini.min.js", "popup_csv.js"],
       "matches": [
         "*://*.arbeitsagentur.de/*",
         "*://*.aubi-plus.de/*",
@@ -50,19 +50,19 @@
   "content_scripts": [
     {
       "matches": ["*://*.arbeitsagentur.de/*"],
-      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "arbeitsagentur_script.js"]
+      "js": ["utils.js", "arbeitsagentur_script.js"]
     },
     {
       "matches": ["*://*.ausbildung.de/*"],
-      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "ausbildung_script.js"]
+      "js": ["utils.js", "ausbildung_script.js"]
     },
     {
       "matches": ["*://*.aubi-plus.de/*"],
-      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "aubiplus_script.js"]
+      "js": ["utils.js", "aubiplus_script.js"]
     },
     {
       "matches": ["*://*.azubi.de/*"],
-      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "azubi_script.js"]
+      "js": ["utils.js", "azubi_script.js"]
     },
     {
       "matches": [
@@ -71,7 +71,7 @@
         "*://maps.google.com/*",
         "*://maps.google.de/*"
       ],
-      "js": ["xlsx.mini.min.js", "popup_csv.js", "utils.js", "gmaps_script.js"]
+      "js": ["utils.js", "gmaps_script.js"]
     }
   ],
   "background": {

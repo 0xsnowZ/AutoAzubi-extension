@@ -300,20 +300,8 @@ class AubiPlusScraper extends BaseScraper {
           let email = result.value.email;
 
           // Deep Email Lookup fallback
-          if (!email && this.settings.deepEmailLookup && website) {
-            console.log(
-              `[AubiPlus] No direct email for ${href}, attempting Deep Email Lookup on: ${website}`
-            );
-            try {
-              email = await crawlWebsiteForEmailWithTimeout(website, 5000);
-              if (email) {
-                console.log(
-                  `[AubiPlus] ✓ Deep Lookup found email: ${email} (${website})`
-                );
-              }
-            } catch (e) {
-              console.warn(`[AubiPlus] Deep Lookup error for ${website}:`, e);
-            }
+          if (!email && website) {
+            email = await this.fallbackDeepEmailLookup(website, "AubiPlus");
           }
 
           if (!email) {
@@ -355,5 +343,11 @@ class AubiPlusScraper extends BaseScraper {
 }
 
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
-const aubiPlusScraper = new AubiPlusScraper();
-aubiPlusScraper.init();
+if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
+  const aubiPlusScraper = new AubiPlusScraper();
+  aubiPlusScraper.init();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { AubiPlusScraper };
+}

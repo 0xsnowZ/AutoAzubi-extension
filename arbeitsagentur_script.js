@@ -10,7 +10,7 @@ class ArbeitsagenturScraper extends BaseScraper {
     this.filtersApplied = false;
     this.currentCardIndex = 0;
     this.captchaSound =
-      typeof chrome !== "undefined" && chrome.runtime?.getURL
+      typeof Audio !== "undefined" && typeof chrome !== "undefined" && chrome.runtime?.getURL
         ? new Audio(chrome.runtime.getURL("captcha.mp3"))
         : null;
   }
@@ -218,9 +218,10 @@ class ArbeitsagenturScraper extends BaseScraper {
   extractInfo() {
     const addressParent = document.getElementById("detail-bewerbung-adresse");
     const mailElement = document.getElementById("detail-bewerbung-mail");
-    const phoneElement = document.getElementById(
-      "detail-bewerbung-telefon-Telefon"
-    );
+    const phoneElement =
+      document.getElementById("detail-bewerbung-telefon-Telefon") ||
+      document.getElementById("detail-bewerbung-telefon") ||
+      document.querySelector('[id*="detail-bewerbung-telefon"]');
     const descContainer = document.getElementById(
       "detail-beschreibung-text-container"
     );
@@ -252,7 +253,7 @@ class ArbeitsagenturScraper extends BaseScraper {
 
     if (
       email &&
-      !/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/.test(email)
+      !/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/.test(email)
     ) {
       email = "";
     }
@@ -260,14 +261,14 @@ class ArbeitsagenturScraper extends BaseScraper {
     if (!email) return null;
 
     if (phoneElement) {
-      const href = phoneElement.getAttribute("href") || "";
+      const href = (phoneElement.getAttribute && phoneElement.getAttribute("href")) || "";
       phone = href.startsWith("tel:")
         ? href.replace("tel:", "").trim()
-        : phoneElement.innerText.trim();
+        : (phoneElement.innerText || phoneElement.textContent || "").trim();
     }
 
     if (addressParent) {
-      const html = addressParent.innerHTML;
+      const html = addressParent.innerHTML || addressParent.textContent || "";
       const lines = html
         .split(/<br\s*\/?>/i)
         .map((l) =>
@@ -280,8 +281,6 @@ class ArbeitsagenturScraper extends BaseScraper {
         )
         .filter(Boolean);
 
-      company = lines[0] || "";
-
       const isStreetLine = (line) => {
         if (!line) return false;
         const hasStreetWord =
@@ -292,24 +291,33 @@ class ArbeitsagenturScraper extends BaseScraper {
         return hasStreetWord && hasHouseNumber;
       };
 
-      if (lines.length > 1 && isStreetLine(lines[1])) {
+      if (isStreetLine(lines[0])) {
+        company = "";
         contact = "";
-        address = lines.slice(1).join(", ");
-      } else if (lines.length > 1) {
-        contact = lines[1] || "";
-        address = lines.slice(2).join(", ");
+        address = lines.join(", ");
+      } else {
+        company = lines[0] || "";
+        if (lines.length > 1 && isStreetLine(lines[1])) {
+          contact = "";
+          address = lines.slice(1).join(", ");
+        } else if (lines.length > 1) {
+          contact = lines[1] || "";
+          address = lines.slice(2).join(", ");
+        }
       }
     }
 
     if (!company) {
-      const detailHeader =
+      const employerHeader =
+        document.querySelector("#agdarstellung-arbeitgeber") ||
+        document.querySelector(".arbeitgeber-name") ||
         document.querySelector("#detail-kopfbereich-titel") ||
         document.querySelector('[id*="detail-kopfbereich"] h2') ||
         document.querySelector('[id*="detail"] [class*="titel"]') ||
         document.querySelector('[class*="detail"] h2') ||
         document.querySelector(".ergebnis-details h2");
-      if (detailHeader) {
-        const text = detailHeader.textContent.trim();
+      if (employerHeader) {
+        const text = employerHeader.textContent.trim();
         if (text && text.length < 120) company = text;
       }
     }
@@ -324,6 +332,18 @@ class ArbeitsagenturScraper extends BaseScraper {
           const text = titleEl.textContent.trim();
           if (text && text.length < 120) company = text;
         }
+      }
+    }
+
+    if (!contact) {
+      const contactBlock =
+        document.querySelector(".bewerbung-ansprechpartner") ||
+        document.getElementById("detail-bewerbung-ansprechpartner") ||
+        document.querySelector('[id*="ansprechpartner"]');
+      if (contactBlock) {
+        contact = (contactBlock.innerText || contactBlock.textContent || "")
+          .trim()
+          .replace(/\s+/g, " ");
       }
     }
 
@@ -421,7 +441,7 @@ class ArbeitsagenturScraper extends BaseScraper {
 
         const info = this.extractInfo();
         if (info) {
-          const added = this.addLead(info);
+          const added = this.addLead(info, false);
           if (added) {
             console.log(
               `[Arbeitsagentur] Extracted (${this.portalCount}/${this.targetLimit}):`,
@@ -471,5 +491,11 @@ class ArbeitsagenturScraper extends BaseScraper {
 }
 
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
-const arbeitsagenturScraper = new ArbeitsagenturScraper();
-arbeitsagenturScraper.init();
+if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
+  const arbeitsagenturScraper = new ArbeitsagenturScraper();
+  arbeitsagenturScraper.init();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { ArbeitsagenturScraper };
+}

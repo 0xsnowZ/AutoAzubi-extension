@@ -125,6 +125,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   // Smooth count-up animation
   function animateCount(el, to) {
+    if (!el) return;
+    if (el._countTimer) {
+      clearInterval(el._countTimer);
+      el._countTimer = null;
+    }
     const from = parseInt(el.innerText) || 0;
     if (from === to) return;
     const duration = 400;
@@ -132,12 +137,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     const stepTime = duration / steps;
     let current = from;
     const inc = (to - from) / steps;
-    const timer = setInterval(() => {
+    el._countTimer = setInterval(() => {
       current += inc;
       el.innerText = Math.round(current);
       if ((inc > 0 && current >= to) || (inc < 0 && current <= to)) {
         el.innerText = to;
-        clearInterval(timer);
+        clearInterval(el._countTimer);
+        el._countTimer = null;
       }
     }, stepTime);
   }
@@ -1054,14 +1060,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         PopupMetrics.updateMetrics(displayCount || 0);
         activityLog.classList.remove("throttling");
         if (request.currentTitle) {
-          _decodeEl.innerHTML = request.currentTitle;
-          activityLog.innerText = _decodeEl.value;
+          activityLog.innerText = typeof decodeHtmlEntities === "function"
+            ? decodeHtmlEntities(request.currentTitle)
+            : (_decodeEl.innerHTML = request.currentTitle, _decodeEl.value);
         }
         // Update progress after animation settles
         setTimeout(updateProgress, 420);
         downloadExcelBtn.disabled = false;
         if (copyEmailsBtn) copyEmailsBtn.disabled = false;
-        // Update preview table
+        // Update preview table (throttled to at most once per 1s)
         updatePreviewFromStorage();
       }
     } else if (request.action === "finished") {
@@ -1084,7 +1091,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (historyView && historyView.classList.contains("active-view")) {
         PopupHistory.render(historyList, historyEmpty);
       }
-      updatePreviewFromStorage();
+      updatePreviewFromStorage(true);
 
       // Auto-export on finish if enabled
       if (autoExportCheckbox && autoExportCheckbox.checked && count > 0) {
@@ -1104,7 +1111,26 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // ─── Data Preview (Group 3) ─────────────────────────────────────────────────
-  function updatePreviewFromStorage() {
+  let _lastPreviewUpdate = 0;
+  let _previewThrottleTimer = null;
+
+  function updatePreviewFromStorage(force = false) {
+    const now = Date.now();
+    if (!force && now - _lastPreviewUpdate < 1000) {
+      if (!_previewThrottleTimer) {
+        _previewThrottleTimer = setTimeout(() => {
+          _previewThrottleTimer = null;
+          updatePreviewFromStorage(false);
+        }, 1000 - (now - _lastPreviewUpdate));
+      }
+      return;
+    }
+    _lastPreviewUpdate = now;
+    if (_previewThrottleTimer) {
+      clearTimeout(_previewThrottleTimer);
+      _previewThrottleTimer = null;
+    }
+
     sendMessageToTab({ action: "getData" }, (response) => {
       if (response && response.data) {
         renderPreviewTable(response.data);
@@ -1129,7 +1155,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     previewTableWrap.classList.remove("hidden");
     // Show last 50 entries, most recent first
     const recent = data.slice(-50).reverse();
-    previewTbody.innerHTML = "";
+    const fragment = document.createDocumentFragment();
     recent.forEach((row, i) => {
       const tr = document.createElement("tr");
       const tdNum = document.createElement("td");
@@ -1141,12 +1167,13 @@ document.addEventListener("DOMContentLoaded", async () => {
       tdEmail.textContent = truncate(row.email || "\u2014", 24);
       tdEmail.title = row.email || "";
       tr.append(tdNum, tdCompany, tdEmail);
-      previewTbody.appendChild(tr);
+      fragment.appendChild(tr);
     });
+    previewTbody.replaceChildren(fragment);
   }
 
   // Load preview on popup open
-  updatePreviewFromStorage();
+  updatePreviewFromStorage(true);
 
   function truncate(str, max) {
     return str.length > max ? str.slice(0, max - 1) + "\u2026" : str;

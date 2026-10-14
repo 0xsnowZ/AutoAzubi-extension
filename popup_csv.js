@@ -5,10 +5,33 @@
 
 // ── Shared Helpers ──────────────────────────────────────────────────────────────
 
-const _exportDecodeEl = document.createElement("textarea");
+// Reusable element or fallback for decoding HTML entities
+const _exportDecodeEl = typeof document !== "undefined" ? document.createElement("textarea") : null;
 function _decodeEntities(str) {
-  _exportDecodeEl.innerHTML = str;
-  return _exportDecodeEl.value;
+  if (!str) return "";
+  if (typeof decodeHtmlEntities === "function") {
+    return decodeHtmlEntities(str);
+  }
+  if (_exportDecodeEl) {
+    _exportDecodeEl.innerHTML = str;
+    return _exportDecodeEl.value;
+  }
+  return str
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#039;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&auml;/g, "ä")
+    .replace(/&ouml;/g, "ö")
+    .replace(/&uuml;/g, "ü")
+    .replace(/&Auml;/g, "Ä")
+    .replace(/&Ouml;/g, "Ö")
+    .replace(/&Uuml;/g, "Ü")
+    .replace(/&szlig;/g, "ß")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
 }
 
 function _splitAddress(raw) {
@@ -97,8 +120,6 @@ function _rowToArray(row) {
   ];
 }
 
-
-
 // ── Clipboard & CSV Exports ──────────────────────────────────────────────────────
 
 /**
@@ -110,7 +131,7 @@ function _extractUniqueEmails(data) {
   const emails = new Set();
   (data || []).forEach((row) => {
     const raw = (row.email || "").trim().toLowerCase();
-    if (raw && /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/.test(raw)) {
+    if (raw && /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/.test(raw)) {
       emails.add(raw);
     }
   });
@@ -123,17 +144,21 @@ function _extractUniqueEmails(data) {
  * @param {Array<Object>} data - Array of scraped lead objects
  * @returns {Promise<{ success: boolean, count: number, text: string }>}
  */
-window.copyEmailsToClipboard = async function copyEmailsToClipboard(data) {
+function copyEmailsToClipboard(data) {
   const uniqueEmails = _extractUniqueEmails(data);
   if (uniqueEmails.length === 0) {
-    return { success: false, count: 0, text: "" };
+    return Promise.resolve({ success: false, count: 0, text: "" });
   }
 
   const formatted = uniqueEmails.join(", ");
   try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(formatted);
-    } else {
+    if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(formatted).then(() => ({
+        success: true,
+        count: uniqueEmails.length,
+        text: formatted,
+      }));
+    } else if (typeof document !== "undefined") {
       const textarea = document.createElement("textarea");
       textarea.value = formatted;
       textarea.style.position = "fixed";
@@ -143,19 +168,20 @@ window.copyEmailsToClipboard = async function copyEmailsToClipboard(data) {
       textarea.select();
       document.execCommand("copy");
       document.body.removeChild(textarea);
+      return Promise.resolve({ success: true, count: uniqueEmails.length, text: formatted });
     }
-    return { success: true, count: uniqueEmails.length, text: formatted };
+    return Promise.resolve({ success: false, count: uniqueEmails.length, text: formatted, error: "No clipboard API" });
   } catch (err) {
     console.error("Failed to copy emails to clipboard:", err);
-    return { success: false, count: uniqueEmails.length, text: formatted, error: err };
+    return Promise.resolve({ success: false, count: uniqueEmails.length, text: formatted, error: err });
   }
-};
+}
 
 /**
  * Download scraped data as a clean UTF-8 CSV file with BOM for Excel compatibility.
  * @param {Array<Object>} data - Array of scraped lead objects
  */
-window.downloadCSV = function downloadCSV(data) {
+function downloadCSV(data) {
   data = _deduplicateData(data);
   const rows = [_exportHeaders, ...data.map(_rowToArray)];
 
@@ -181,7 +207,7 @@ window.downloadCSV = function downloadCSV(data) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
-};
+}
 
 // ── Excel Export ─────────────────────────────────────────────────────────────────
 
@@ -190,24 +216,24 @@ window.downloadCSV = function downloadCSV(data) {
  * Handles German umlauts correctly — no encoding issues in Excel.
  * @param {Array<Object>} data - Array of scraped lead objects
  */
-window.downloadExcel = function downloadExcel(data) {
+function downloadExcel(data) {
   if (typeof XLSX === "undefined") {
     console.error("SheetJS not loaded — cannot export Excel.");
     return;
   }
   data = _deduplicateData(data);
-
-  const rows = [_exportHeaders, ...data.map(_rowToArray)];
+  const dataRows = data.map(_rowToArray);
+  const rows = [_exportHeaders, ...dataRows];
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
 
-  // Auto-size columns based on content
-  ws["!cols"] = _exportHeaders.map((h, i) => {
+  // Auto-size columns based on precomputed rows (avoids redundant O(M * N) row parsing)
+  ws["!cols"] = _exportHeaders.map((h, colIdx) => {
     let maxLen = h.length;
-    data.forEach((row) => {
-      const val = String(_rowToArray(row)[i] || "");
-      if (val.length > maxLen) maxLen = val.length;
-    });
+    for (let r = 0; r < dataRows.length; r++) {
+      const cellLen = String(dataRows[r][colIdx] || "").length;
+      if (cellLen > maxLen) maxLen = cellLen;
+    }
     return { wch: Math.min(maxLen + 2, 40) };
   });
 
@@ -218,6 +244,29 @@ window.downloadExcel = function downloadExcel(data) {
     wb,
     `autoazubi_leads_${new Date().toISOString().slice(0, 10)}.xlsx`,
   );
-};
+}
+
+// Expose on window if in browser environment
+if (typeof window !== "undefined") {
+  window.downloadCSV = downloadCSV;
+  window.downloadExcel = downloadExcel;
+  window.copyEmailsToClipboard = copyEmailsToClipboard;
+}
+
+// Expose on module.exports for Node unit tests
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    _decodeEntities,
+    _splitAddress,
+    _cleanPhone,
+    _deduplicateData,
+    _rowToArray,
+    _extractUniqueEmails,
+    _exportHeaders,
+    downloadCSV,
+    downloadExcel,
+    copyEmailsToClipboard,
+  };
+}
 
 

@@ -278,20 +278,8 @@ class AusbildungScraper extends BaseScraper {
           const website = await resolveCompanyWebsite(doc, "ausbildung.de");
 
           // Deep Email Lookup fallback if no direct email is in the job card
-          if (!email && this.settings.deepEmailLookup && website) {
-            console.log(
-              `[Ausbildung] No direct email for ${jobUrl}, attempting Deep Email Lookup on: ${website}`
-            );
-            try {
-              email = await crawlWebsiteForEmailWithTimeout(website, 5000);
-              if (email) {
-                console.log(
-                  `[Ausbildung] ✓ Deep Lookup found email: ${email} (${website})`
-                );
-              }
-            } catch (e) {
-              console.warn(`[Ausbildung] Deep Lookup error for ${website}:`, e);
-            }
+          if (!email && website) {
+            email = await this.fallbackDeepEmailLookup(website, "Ausbildung");
           }
 
           if (!email) continue;
@@ -312,15 +300,18 @@ class AusbildungScraper extends BaseScraper {
           const address = extractAddressFromDoc(doc);
           const phone = extractPhoneFromHtml(html);
 
-          const added = this.addLead({
-            company: company || "Unknown",
-            email,
-            address,
-            contact: "",
-            link: jobUrl,
-            website: website || "",
-            phone,
-          });
+          const added = this.addLead(
+            {
+              company: company || "Unknown",
+              email,
+              address,
+              contact: "",
+              link: jobUrl,
+              website: website || "",
+              phone,
+            },
+            false
+          );
 
           if (added) {
             console.log(
@@ -366,5 +357,11 @@ class AusbildungScraper extends BaseScraper {
 }
 
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
-const ausbildungScraper = new AusbildungScraper();
-ausbildungScraper.init();
+if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
+  const ausbildungScraper = new AusbildungScraper();
+  ausbildungScraper.init();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { AusbildungScraper };
+}
