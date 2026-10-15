@@ -140,7 +140,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  // Smooth count-up animation
+  // Smooth count-up animation with milestone celebrations
+  const _milestones = [10, 25, 50, 100, 200, 500, 1000];
+  let _lastMilestoneFired = 0;
+
+  function _fireMilestone(count) {
+    // Bounce the counter number
+    if (countDisplay) {
+      countDisplay.classList.add("milestone-pop");
+      setTimeout(() => countDisplay.classList.remove("milestone-pop"), 600);
+    }
+    // Pulse the progress ring container
+    if (progressContainer) {
+      progressContainer.classList.add("milestone-ring-pulse");
+      setTimeout(() => progressContainer.classList.remove("milestone-ring-pulse"), 800);
+    }
+  }
+
   function animateCount(el, to) {
     if (!el) return;
     if (el._countTimer) {
@@ -161,6 +177,16 @@ document.addEventListener("DOMContentLoaded", async () => {
         el.innerText = to;
         clearInterval(el._countTimer);
         el._countTimer = null;
+        // Check milestone on final value
+        if (el === countDisplay && to > from) {
+          for (const m of _milestones) {
+            if (to >= m && from < m && m > _lastMilestoneFired) {
+              _lastMilestoneFired = m;
+              _fireMilestone(m);
+              break;
+            }
+          }
+        }
       }
     }, stepTime);
   }

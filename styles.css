@@ -1,4 +1,4 @@
-/* Fonts loaded via <link> in popup.html for better performance */
+/* Fonts loaded via local fonts.css (bundled woff2 files in /fonts/) */
 
 /* ── Design Tokens ─────────────────────────────────── */
 :root {
@@ -575,6 +575,29 @@ body[data-theme="dark"] .active-site-badge {
   margin-top: 3px;
 }
 
+/* Milestone celebration animations */
+@keyframes milestone-pop {
+  0% { transform: scale(1); }
+  25% { transform: scale(1.25); color: var(--accent); }
+  50% { transform: scale(0.95); }
+  75% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+@keyframes milestone-ring-glow {
+  0% { filter: drop-shadow(0 0 0 transparent); }
+  30% { filter: drop-shadow(0 0 12px rgba(99, 102, 241, 0.5)); }
+  100% { filter: drop-shadow(0 0 0 transparent); }
+}
+
+.count-num.milestone-pop {
+  animation: milestone-pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.progress-ring-container.milestone-ring-pulse {
+  animation: milestone-ring-glow 0.7s ease-out;
+}
+
 /* ── Controls ──────────────────────────────────────── */
 .controls {
   display: flex;
@@ -671,14 +694,7 @@ body[data-theme="dark"] .limit-pill-value {
   transform: scale(0.95);
 }
 
-body[data-theme="dark"] .limit-pill-max {
-  background: var(--accent);
-  color: #ffffff;
-}
 
-body[data-theme="dark"] .limit-pill-max:hover {
-  background: var(--accent-2);
-}
 
 input[type="number"],
 input[type="text"],
@@ -1506,18 +1522,10 @@ body[data-theme="dark"] .gmaps-fields-card:focus-within {
   border-color: rgba(99, 102, 241, 0.28);
 }
 
-body[data-theme="dark"] .gmaps-field-row:hover {
-  background: rgba(255, 255, 255, 0.025);
-}
+body[data-theme="dark"] .gmaps-field-row:hover { background: rgba(255, 255, 255, 0.025); }
+body[data-theme="dark"] .gmaps-field-divider { background: rgba(255, 255, 255, 0.06); }
 
-body[data-theme="dark"] .gmaps-field-divider {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-body[data-theme="dark"] .gmaps-field-icon--search {
-  background: rgba(99, 102, 241, 0.14);
-}
-
+body[data-theme="dark"] .gmaps-field-icon--search,
 body[data-theme="dark"] .gmaps-field-icon--pin {
   background: rgba(99, 102, 241, 0.14);
 }
@@ -1533,7 +1541,6 @@ body[data-theme="dark"] .gmaps-autocomplete-item.active {
   background: rgba(99, 102, 241, 0.2);
   color: #a5b4fc;
 }
-
 
 
 
