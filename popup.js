@@ -26,36 +26,53 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   // Setup tabs logic
-  tabJobs.addEventListener("click", () => {
-    closeAllAutocomplete();
-    tabJobs.classList.add("active");
-    tabGmaps.classList.remove("active");
-    if (tabHistory) tabHistory.classList.remove("active");
-    mainView.classList.add("active-view");
-    gmapsView.classList.remove("active-view");
-    if (historyView) historyView.classList.remove("active-view");
-  });
+  const allTabs = [tabJobs, tabGmaps, tabHistory].filter(Boolean);
+  const allPanels = [mainView, gmapsView, historyView].filter(Boolean);
 
-  tabGmaps.addEventListener("click", () => {
+  function switchTab(activeTab) {
     closeAllAutocomplete();
-    tabGmaps.classList.add("active");
-    tabJobs.classList.remove("active");
-    if (tabHistory) tabHistory.classList.remove("active");
-    gmapsView.classList.add("active-view");
-    mainView.classList.remove("active-view");
-    if (historyView) historyView.classList.remove("active-view");
-  });
-
-  if (tabHistory) {
-    tabHistory.addEventListener("click", () => {
-      closeAllAutocomplete();
-      tabHistory.classList.add("active");
-      tabJobs.classList.remove("active");
-      tabGmaps.classList.remove("active");
-      historyView.classList.add("active-view");
-      mainView.classList.remove("active-view");
-      gmapsView.classList.remove("active-view");
+    allTabs.forEach((t) => {
+      const isActive = t === activeTab;
+      t.classList.toggle("active", isActive);
+      t.setAttribute("aria-selected", String(isActive));
+      t.tabIndex = isActive ? 0 : -1;
+    });
+    allPanels.forEach((p) => p.classList.remove("active-view"));
+    const panelId = activeTab.getAttribute("aria-controls");
+    const panel = document.getElementById(panelId);
+    if (panel) panel.classList.add("active-view");
+    if (activeTab === tabHistory && historyView) {
       PopupHistory.render(historyList, historyEmpty, currentLang);
+    }
+  }
+
+  tabJobs.addEventListener("click", () => switchTab(tabJobs));
+  tabGmaps.addEventListener("click", () => switchTab(tabGmaps));
+  if (tabHistory) {
+    tabHistory.addEventListener("click", () => switchTab(tabHistory));
+  }
+
+  // Keyboard arrow navigation for tabs (WAI-ARIA pattern)
+  const tabNav = document.querySelector('[role="tablist"]');
+  if (tabNav) {
+    tabNav.addEventListener("keydown", (e) => {
+      const currentIdx = allTabs.indexOf(document.activeElement);
+      if (currentIdx === -1) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        nextIdx = (currentIdx + 1) % allTabs.length;
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        nextIdx = (currentIdx - 1 + allTabs.length) % allTabs.length;
+      } else if (e.key === "Home") {
+        nextIdx = 0;
+      } else if (e.key === "End") {
+        nextIdx = allTabs.length - 1;
+      }
+      if (nextIdx !== -1) {
+        e.preventDefault();
+        switchTab(allTabs[nextIdx]);
+        allTabs[nextIdx].focus();
+      }
     });
   }
 

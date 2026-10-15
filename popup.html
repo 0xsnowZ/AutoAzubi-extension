@@ -62,7 +62,7 @@
 
     <!-- ── Tabs ────────────────────────────────────── -->
     <nav class="tabs" role="tablist">
-      <button id="tab-jobs" class="tab-btn active" role="tab">
+      <button id="tab-jobs" class="tab-btn active" role="tab" aria-selected="true" aria-controls="main-view" tabindex="0">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
@@ -70,7 +70,7 @@
         </svg>
         <span data-i18n="tabJobs">Job Portals</span>
       </button>
-      <button id="tab-gmaps" class="tab-btn" role="tab">
+      <button id="tab-gmaps" class="tab-btn" role="tab" aria-selected="false" aria-controls="gmaps-view" tabindex="-1">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
@@ -78,7 +78,7 @@
         </svg>
         <span data-i18n="tabGmaps">Google Maps</span>
       </button>
-      <button id="tab-history" class="tab-btn" role="tab">
+      <button id="tab-history" class="tab-btn" role="tab" aria-selected="false" aria-controls="history-view" tabindex="-1">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="10"></circle>
@@ -89,7 +89,7 @@
     </nav>
 
     <!-- ── Main View ───────────────────────────────── -->
-    <div id="main-view" class="view active-view">
+    <div id="main-view" class="view active-view" role="tabpanel" aria-labelledby="tab-jobs">
 
       <!-- Status Dashboard Widget -->
       <div class="status-card" id="status-card">
@@ -404,7 +404,7 @@
     </div>
 
     <!-- ── Google Maps View ────────────────────────── -->
-    <div id="gmaps-view" class="view">
+    <div id="gmaps-view" class="view" role="tabpanel" aria-labelledby="tab-gmaps">
 
       <!-- Hero Banner -->
       <div class="gmaps-hero-banner">
@@ -488,7 +488,7 @@
     </div>
 
     <!-- ── History View ──────────────────────────────── -->
-    <div id="history-view" class="view">
+    <div id="history-view" class="view" role="tabpanel" aria-labelledby="tab-history">
       <div class="history-header">
         <h2 class="history-title" data-i18n="tabHistory">History</h2>
         <button id="clear-history-btn" class="btn btn-ghost btn-sm" data-i18n="clearHistoryBtn">Clear</button>

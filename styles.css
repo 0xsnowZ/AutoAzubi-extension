@@ -15,7 +15,7 @@
   --error: #e83a4d;
   --warning: #e0a82e;
   --text: #0d0d10;
-  --text-muted: #8a8780;
+  --text-muted: #7a7770;
   --text-dim: #2a2a2d;
   --radius-sm: 8px;
   --radius: 12px;
@@ -1523,7 +1523,7 @@ body[data-theme="dark"] .gmaps-field-icon--pin {
 }
 
 body[data-theme="dark"] .gmaps-autocomplete-dropdown {
-  background: #23222a;
+  background: var(--card-alt);
   border-color: rgba(255, 255, 255, 0.16);
   box-shadow: 0 16px 36px rgba(0, 0, 0, 0.85), 0 4px 12px rgba(0, 0, 0, 0.5);
 }
@@ -2855,21 +2855,21 @@ body[data-theme="dark"] .history-portal-badge {
   flex: 1;
   font-size: 12px;
   line-height: 1.5;
-  color: #64748b;
+  color: var(--text-muted);
 }
 
 .resume-banner-text strong {
   display: block;
   font-size: 13px;
   font-weight: 700;
-  color: #1e293b;
+  color: var(--text);
   margin-bottom: 2px;
 }
 
 .resume-banner-dismiss {
   background: none;
   border: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   cursor: pointer;
   padding: 2px;
   border-radius: 4px;
