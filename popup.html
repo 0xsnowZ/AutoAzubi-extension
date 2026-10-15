@@ -117,8 +117,8 @@
               </circle>
             </svg>
             <div class="ring-content">
-              <!-- Idle state illustration (visible when count = 0) -->
-              <div class="ring-idle-state" id="ring-idle-state">
+              <!-- Idle state illustration (hidden by default, shown via JS when count=0) -->
+              <div class="ring-idle-state" id="ring-idle-state" style="display:none">
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
                   stroke-linecap="round" stroke-linejoin="round" class="ring-idle-icon">
                   <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
@@ -128,9 +128,9 @@
                 </svg>
                 <span class="ring-idle-label" data-i18n="statusIdle">Ready</span>
               </div>
-              <!-- Active counter (hidden when idle) -->
-              <span id="scraped-count" class="count-num" style="display:none">0</span>
-              <span class="counter-label" data-i18n="counterLabel" style="display:none">EXTRACTED</span>
+              <!-- Active counter (visible by default — skeleton covers initial load) -->
+              <span id="scraped-count" class="count-num">0</span>
+              <span class="counter-label" data-i18n="counterLabel">EXTRACTED</span>
             </div>
             <!-- Confetti canvas (for completion celebration) -->
             <canvas id="confetti-canvas" class="confetti-canvas" width="130" height="130"></canvas>

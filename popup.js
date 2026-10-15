@@ -421,6 +421,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         "scrapeStartTime",
         "finalElapsed",
         "finalSpeed",
+        "lastDisplayCount",
       ],
       (result) => {
         // Dismiss skeleton loader after data is ready
@@ -454,7 +455,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         if (result.scrapedData) {
-          countDisplay.innerText = result.scrapedData.length;
+          // Use saved display count (portal count) if available, otherwise fall back to storage length
+          const restoredCount = result.lastDisplayCount || result.scrapedData.length;
+          countDisplay.innerText = restoredCount;
           downloadExcelBtn.disabled = result.scrapedData.length === 0;
           if (copyEmailsBtn) copyEmailsBtn.disabled = result.scrapedData.length === 0;
           updateProgress();
@@ -1006,6 +1009,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           if (copyEmailsBtn) copyEmailsBtn.disabled = true;
           updateProgress();
           updateUI("idle");
+          chrome.storage.local.set({ lastDisplayCount: 0 });
           chrome.runtime.sendMessage({ action: "badgeClear" });
           showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
           // Auto-recount after reset
@@ -1198,6 +1202,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       downloadExcelBtn.disabled = false;
       if (copyEmailsBtn) copyEmailsBtn.disabled = false;
       const count = displayCount || 0;
+      // Persist the display count so it's correct when popup reopens
+      chrome.storage.local.set({ lastDisplayCount: count });
       PopupMetrics.saveFinalMetrics(count);
       showToast(
         toastContainer,
