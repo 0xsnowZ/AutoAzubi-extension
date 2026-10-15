@@ -423,6 +423,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         "finalSpeed",
       ],
       (result) => {
+        // Dismiss skeleton loader after data is ready
+        const skeleton = document.getElementById("status-skeleton");
+        if (skeleton) {
+          skeleton.style.transition = "opacity 0.2s ease";
+          skeleton.style.opacity = "0";
+          setTimeout(() => skeleton.remove(), 200);
+        }
+
         notifyCaptchaCheckbox.checked = result.notifyCaptcha === true;
         notifyFinishCheckbox.checked = result.notifyFinish !== false;
         if (autoExportCheckbox) {
