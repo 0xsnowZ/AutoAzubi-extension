@@ -3,6 +3,15 @@
  * Handles fetch proxy for cross-origin requests
  */
 
+// Open welcome page on first install
+if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onInstalled) {
+  chrome.runtime.onInstalled.addListener((details) => {
+    if (details.reason === "install") {
+      chrome.tabs.create({ url: "welcome.html" });
+    }
+  });
+}
+
 // Allowed domains for fetch proxy — prevents misuse as an open proxy
 const ALLOWED_DOMAINS = [
   "dasoertliche.de",
