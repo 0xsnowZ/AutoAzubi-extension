@@ -575,6 +575,46 @@ body[data-theme="dark"] .active-site-badge {
   margin-top: 3px;
 }
 
+/* Ring idle state (rocket icon + Ready text) */
+.ring-idle-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  animation: ring-idle-breathe 3s ease-in-out infinite alternate;
+}
+
+.ring-idle-icon {
+  color: var(--accent);
+  opacity: 0.5;
+}
+
+.ring-idle-label {
+  font-family: "Outfit", sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+@keyframes ring-idle-breathe {
+  from { opacity: 0.6; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Confetti canvas overlay */
+.confetti-canvas {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 200px;
+  height: 200px;
+  pointer-events: none;
+  z-index: 3;
+}
+
 /* Milestone celebration animations */
 @keyframes milestone-pop {
   0% { transform: scale(1); }

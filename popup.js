@@ -709,6 +709,63 @@ document.addEventListener("DOMContentLoaded", async () => {
   limitInput.addEventListener("input", handleLimitUpdate);
   limitInput.addEventListener("change", handleLimitUpdate);
 
+  // Ring idle ↔ active state management
+  const ringIdleState = document.getElementById("ring-idle-state");
+  const counterLabel = countDisplay?.parentElement?.querySelector(".counter-label");
+
+  function setRingMode(mode) {
+    // mode: 'idle' | 'active'
+    if (ringIdleState) ringIdleState.style.display = mode === "idle" ? "flex" : "none";
+    if (countDisplay) countDisplay.style.display = mode === "active" ? "" : "none";
+    if (counterLabel) counterLabel.style.display = mode === "active" ? "" : "none";
+  }
+
+  // Confetti celebration on completion
+  function fireConfetti() {
+    const canvas = document.getElementById("confetti-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    canvas.width = 200;
+    canvas.height = 200;
+    const particles = [];
+    const colors = ["#6366f1", "#a78bfa", "#34d399", "#f59e0b", "#ec4899", "#3b82f6"];
+    for (let i = 0; i < 40; i++) {
+      particles.push({
+        x: 100, y: 100,
+        vx: (Math.random() - 0.5) * 8,
+        vy: (Math.random() - 0.5) * 8 - 2,
+        size: Math.random() * 4 + 2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        alpha: 1,
+        rotation: Math.random() * 360,
+        rotSpeed: (Math.random() - 0.5) * 10,
+      });
+    }
+    let frame = 0;
+    function draw() {
+      ctx.clearRect(0, 0, 200, 200);
+      for (const p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.15;
+        p.alpha -= 0.015;
+        p.rotation += p.rotSpeed;
+        if (p.alpha <= 0) continue;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate((p.rotation * Math.PI) / 180);
+        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+        ctx.restore();
+      }
+      frame++;
+      if (frame < 60) requestAnimationFrame(draw);
+      else ctx.clearRect(0, 0, 200, 200);
+    }
+    requestAnimationFrame(draw);
+  }
+
   function updateUI(status, data) {
     if (status === "running")
       statusText.innerText = i18n[currentLang]["statusRunning"];
@@ -725,6 +782,14 @@ document.addEventListener("DOMContentLoaded", async () => {
       pulseDot.classList.toggle("active", status === "running");
       pulseDot.style.background =
         status === "paused" ? "var(--warning)" : "var(--accent-2)";
+    }
+
+    // Toggle ring idle ↔ active counter
+    const count = parseInt(countDisplay.innerText) || 0;
+    if (status === "idle" && count === 0) {
+      setRingMode("idle");
+    } else {
+      setRingMode("active");
     }
 
     if (status === "running") {
@@ -771,6 +836,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           activityLog.innerText = i18n[currentLang]["activityStopped"];
         } else {
           activityLog.innerText = i18n[currentLang]["activityDownload"];
+          // Fire confetti celebration on successful completion
+          fireConfetti();
         }
         updateProgress(); // Sets real % instead of forcing 100%
       } else {
@@ -784,7 +851,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     // Export button label
-    const count = parseInt(countDisplay.innerText) || 0;
     if (downloadExcelBtn) downloadExcelBtn.disabled = count === 0;
     if (copyEmailsBtn) copyEmailsBtn.disabled = count === 0;
   }
