@@ -258,6 +258,14 @@ autoAzubi/
 
 ---
 
+## 🔐 Privacy Policy
+
+AutoAzubi Extractor stores all data **locally on your device** using `chrome.storage.local`. No data is ever sent to external servers, and no analytics or tracking is used.
+
+📄 [Read the full Privacy Policy](https://0xsnowz.github.io/AutoAzubi-extension/docs/privacy-policy.html)
+
+---
+
 <p align="center">
   Built with ❤️ for the German apprenticeship market
 </p>
