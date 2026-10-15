@@ -839,8 +839,6 @@ document.addEventListener("DOMContentLoaded", async () => {
           activityLog.innerText = i18n[currentLang]["activityStopped"];
         } else {
           activityLog.innerText = i18n[currentLang]["activityDownload"];
-          // Fire confetti celebration on successful completion
-          fireConfetti();
         }
         updateProgress(); // Sets real % instead of forcing 100%
       } else {
@@ -1196,6 +1194,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       const displayCount = request.portalCount !== undefined ? request.portalCount : request.count;
       animateCount(countDisplay, displayCount);
       activityLog.classList.remove("throttling");
+      // Fire confetti only on live completion (not on popup reopen/restore)
+      if (!(request.early || request.empty)) {
+        fireConfetti();
+      }
       setTimeout(() => {
         updateUI("finished", request);
       }, 420);
