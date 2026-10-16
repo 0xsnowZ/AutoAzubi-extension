@@ -5,7 +5,7 @@
 const AutoAzubiI18n = {
   en: {
     titleText: "AutoAzubi Extractor",
-    subtitleText: "Smart Lead Extractor",
+    subtitleText: "Azubi & Business Lead Extractor",
     statusIdle: "Ready",
     statusFinished: "Completed",
     statusRunning: "Extracting",
@@ -108,10 +108,11 @@ const AutoAzubiI18n = {
     onboardingSkip: "Skip",
     onboardingNext: "Next →",
     onboardingGotIt: "Got it!",
+    previewFooterHint: "Showing recent {count} of {total} leads • Full dataset in Excel",
   },
   de: {
     titleText: "AutoAzubi Extractor",
-    subtitleText: "Intelligenter Lead-Extraktor",
+    subtitleText: "Azubi- & B2B-Lead-Extraktor",
     statusIdle: "Bereit",
     statusFinished: "Abgeschlossen",
     statusRunning: "Extrahiere",
@@ -214,10 +215,11 @@ const AutoAzubiI18n = {
     onboardingSkip: "Überspringen",
     onboardingNext: "Weiter →",
     onboardingGotIt: "Verstanden!",
+    previewFooterHint: "Zeige {count} von {total} Leads • Vollständiger Export in Excel",
   },
   fr: {
     titleText: "AutoAzubi Extractor",
-    subtitleText: "Extracteur Intelligent de Prospects",
+    subtitleText: "Extracteur de Leads Azubi & Pro",
     statusIdle: "Prêt",
     statusFinished: "Terminé",
     statusRunning: "Extraction en cours",
@@ -320,10 +322,11 @@ const AutoAzubiI18n = {
     onboardingSkip: "Passer",
     onboardingNext: "Suivant →",
     onboardingGotIt: "Compris !",
+    previewFooterHint: "Affichage de {count} sur {total} leads • Export complet dans Excel",
   },
   ar: {
     titleText: "AutoAzubi Extractor",
-    subtitleText: "أداة استخراج البيانات الآلية",
+    subtitleText: "مستخرج بيانات التدريب المهني والأعمال",
     statusIdle: "جاهز",
     statusFinished: "مكتمل",
     statusRunning: "استخراج",
@@ -426,6 +429,7 @@ const AutoAzubiI18n = {
     onboardingSkip: "تخطي",
     onboardingNext: "التالي ←",
     onboardingGotIt: "فهمت!",
+    previewFooterHint: "عرض {count} من أصل {total} عميل محتمل • التصدير الكامل عبر Excel",
   },
 };
 

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AutoAzubi Extractor",
   "version": "1.1",
-  "description": "Automatically extracts Ausbildung job listings and contact details from multiple job portals",
+  "description": "Automatically extracts Ausbildung and business leads with verified contacts from job portals and Google Maps",
   "permissions": ["activeTab", "storage", "scripting"],
   "host_permissions": [
     "*://*.arbeitsagentur.de/*",

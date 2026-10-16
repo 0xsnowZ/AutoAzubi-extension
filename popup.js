@@ -109,6 +109,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const previewTbody = document.getElementById("preview-tbody");
   const previewEmpty = document.getElementById("preview-empty");
   const previewTableWrap = document.getElementById("preview-table-wrap");
+  const previewFooterNote = document.getElementById("preview-footer-note");
 
   // Toast container (Group 2)
   const toastContainer = document.getElementById("toast-container");
@@ -1297,6 +1298,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
+  const PREVIEW_MAX_ROWS = 6;
+
   function renderPreviewTable(data) {
     if (!previewTbody || !previewCount || !previewEmpty || !previewTableWrap)
       return;
@@ -1307,6 +1310,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       previewEmpty.classList.remove("hidden");
       previewTableWrap.classList.add("hidden");
       previewTbody.innerHTML = "";
+      if (previewFooterNote) previewFooterNote.classList.add("hidden");
       return;
     }
     previewEmpty.classList.add("hidden");
@@ -1324,8 +1328,8 @@ document.addEventListener("DOMContentLoaded", async () => {
     _lastRenderedLength = data.length;
     _lastRenderedFirstEmail = firstEmail;
 
-    // Show last 50 entries, most recent first
-    const recent = data.slice(-50).reverse();
+    // Show last PREVIEW_MAX_ROWS entries, most recent first
+    const recent = data.slice(-PREVIEW_MAX_ROWS).reverse();
     const fragment = document.createDocumentFragment();
     recent.forEach((row, i) => {
       const tr = document.createElement("tr");
@@ -1341,6 +1345,19 @@ document.addEventListener("DOMContentLoaded", async () => {
       fragment.appendChild(tr);
     });
     previewTbody.replaceChildren(fragment);
+
+    if (previewFooterNote) {
+      if (data.length > PREVIEW_MAX_ROWS) {
+        const tpl = (i18n[currentLang] && i18n[currentLang].previewFooterHint) ||
+          "Showing recent {count} of {total} leads • Full dataset in Excel";
+        previewFooterNote.textContent = tpl
+          .replace("{count}", String(PREVIEW_MAX_ROWS))
+          .replace("{total}", String(data.length));
+        previewFooterNote.classList.remove("hidden");
+      } else {
+        previewFooterNote.classList.add("hidden");
+      }
+    }
   }
 
   // Load preview on popup open

@@ -84,6 +84,33 @@
       animation: fade-up 0.5s ease 0.5s both;
     }
 
+    .audience-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 18px;
+      animation: fade-up 0.5s ease 0.45s both;
+    }
+
+    .audience-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 11.5px;
+      color: #d1d5db;
+      font-weight: 500;
+      letter-spacing: 0.2px;
+    }
+
+    .audience-tag svg {
+      color: #a5b4fc;
+    }
+
     @keyframes fade-up {
       from { opacity: 0; transform: translateY(12px); }
       to { opacity: 1; transform: translateY(0); }
@@ -277,14 +304,32 @@
     <img src="icons/icon128.png" alt="AutoAzubi Logo" class="hero-logo" />
     <h1>Welcome to AutoAzubi</h1>
     <p class="subtitle">
-      Your smart lead extractor for German apprenticeship portals.
-      Extract company details, emails, and contacts — then export as Excel.
+      Automated lead extraction for German apprenticeship portals &amp; business directories.
+      Built for recruiters, career advisors, and outreach teams.
     </p>
+    <div class="audience-strip">
+      <span class="audience-tag">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+        Recruiters &amp; HR
+      </span>
+      <span class="audience-tag">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 1.1 2.7 3 6 3s6-1.9 6-3v-5"/></svg>
+        Vocational Counselors
+      </span>
+      <span class="audience-tag">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Outbound Sales
+      </span>
+      <span class="audience-tag">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/></svg>
+        Applicants
+      </span>
+    </div>
     <span class="version-badge">
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
         <polyline points="20 6 9 17 4 12"></polyline>
       </svg>
-      v1.1 — Installed successfully
+      v1.1 — B2B &amp; Career Lead Engine
     </span>
   </section>
 

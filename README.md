@@ -5,8 +5,8 @@
 <h1 align="center">AutoAzubi Extractor</h1>
 
 <p align="center">
-  <strong>Automated Ausbildung lead extraction from Germany's top apprenticeship portals.</strong><br />
-  Scrape job listings, company contacts, and email addresses — then export everything as a clean, deduplicated CSV.
+  <strong>Automated Ausbildung & business lead extraction from Germany's top apprenticeship portals and Google Maps.</strong><br />
+  Built for recruiters, career advisors, and outreach teams to extract company contacts and emails into formatted Excel workbooks.
 </p>
 
 <p align="center">
@@ -232,7 +232,7 @@ autoAzubi/
     ├── icon16.png            # Toolbar icon (16×16)
     ├── icon48.png            # Extension management icon (48×48)
     ├── icon128.png           # Chrome Web Store icon (128×128)
-    └── gmaps-hero.jpg        # Google Maps tab hero banner
+    └── gmaps-hero.svg        # Google Maps tab vector hero banner
 ```
 
 ---

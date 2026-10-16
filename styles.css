@@ -15,7 +15,7 @@
   --error: #e83a4d;
   --warning: #e0a82e;
   --text: #0d0d10;
-  --text-muted: #7a7770;
+  --text-muted: #68655e;
   --text-dim: #2a2a2d;
   --radius-sm: 8px;
   --radius: 12px;
@@ -59,10 +59,10 @@ body[dir="rtl"] {
 
 /* ── Shell ─────────────────────────────────────────── */
 .shell {
-  padding: 16px 16px 20px;
+  padding: 14px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 /* ── Header ────────────────────────────────────────── */
@@ -224,11 +224,11 @@ body[data-lang="fr"] .tab-btn {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
-  padding: 18px 20px;
+  padding: 15px 18px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   position: relative;
   overflow: hidden;
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
@@ -1312,9 +1312,9 @@ details.settings-section[open] summary .chevron {
 .gmaps-hero-bg {
   position: absolute;
   inset: 0;
-  background-image: url('icons/gmaps-hero.jpg');
+  background-image: url('icons/gmaps-hero.svg');
   background-size: cover;
-  background-position: center 38%;
+  background-position: center;
   transition: transform 0.7s cubic-bezier(0.4, 0, 0.2, 1);
   will-change: transform;
 }
@@ -1342,16 +1342,17 @@ details.settings-section[open] summary .chevron {
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  background: rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(15, 14, 25, 0.45);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.38);
   border-radius: 99px;
   font-size: 9.5px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.9);
+  color: #ffffff;
   letter-spacing: 0.5px;
   font-family: "Outfit", monospace;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
 
 .gmaps-hero-content {
@@ -1903,7 +1904,7 @@ body[data-theme="dark"] {
   --border: rgba(255, 255, 255, 0.07);
   --border-mid: rgba(255, 255, 255, 0.12);
   --text: #ededf0;
-  --text-muted: #6e6d78;
+  --text-muted: #9391a0;
   --text-dim: #9895a3;
   background: var(--bg);
 }
@@ -2579,6 +2580,23 @@ body[data-theme="dark"] .metrics-row {
   color: var(--text-muted);
   font-weight: 600;
   font-size: 10px;
+}
+
+.preview-footer-note {
+  padding: 7px 10px;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  letter-spacing: 0.1px;
+}
+
+body[data-theme="dark"] .preview-footer-note {
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-dim);
+  border-top-color: rgba(255, 255, 255, 0.06);
 }
 
 .preview-empty {
