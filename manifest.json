@@ -13,7 +13,7 @@
     "*://*.google.de/maps/*",
     "*://maps.google.com/*",
     "*://maps.google.de/*",
-    "*://www.dasoertliche.de/*"
+    "*://*.dasoertliche.de/*"
   ],
   "optional_host_permissions": [
     "http://*/*",
@@ -43,7 +43,8 @@
         "*://*.google.com/*",
         "*://*.google.de/*",
         "*://maps.google.com/*",
-        "*://maps.google.de/*"
+        "*://maps.google.de/*",
+        "*://*.dasoertliche.de/*"
       ]
     }
   ],
@@ -69,7 +70,8 @@
         "*://*.google.com/maps/*",
         "*://*.google.de/maps/*",
         "*://maps.google.com/*",
-        "*://maps.google.de/*"
+        "*://maps.google.de/*",
+        "*://*.dasoertliche.de/*"
       ],
       "js": ["utils.js", "gmaps_script.js"]
     }

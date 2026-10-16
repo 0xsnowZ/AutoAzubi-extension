@@ -7,6 +7,7 @@ const {
   _rowToArray,
   _extractUniqueEmails,
   _exportHeaders,
+  _sanitizeCsvCell,
 } = require("../popup_csv.js");
 
 test("Export - _splitAddress parses German addresses correctly", () => {
@@ -34,11 +35,27 @@ test("Export - _splitAddress parses German addresses correctly", () => {
   assert.equal(t4.plz, "20095");
   assert.equal(t4.city, "Hamburg");
 
-  // Fallback unrecognized
-  const t5 = _splitAddress("Remote / Deutschlandweit");
-  assert.equal(t5.street, "Remote / Deutschlandweit");
+  // City only (no digits or street markers)
+  const t5 = _splitAddress("München");
+  assert.equal(t5.street, "");
   assert.equal(t5.plz, "");
-  assert.equal(t5.city, "");
+  assert.equal(t5.city, "München");
+
+  // Fallback unrecognized (remote / special locations)
+  const t6 = _splitAddress("Remote / Deutschlandweit");
+  assert.equal(t6.street, "Remote / Deutschlandweit");
+  assert.equal(t6.plz, "");
+  assert.equal(t6.city, "");
+});
+
+test("Export - _sanitizeCsvCell prevents CSV formula injection (CWE-1236)", () => {
+  assert.equal(_sanitizeCsvCell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
+  assert.equal(_sanitizeCsvCell("+49 123456"), "'+49 123456");
+  assert.equal(_sanitizeCsvCell("-50"), "'-50");
+  assert.equal(_sanitizeCsvCell("@SUM(1+1)"), "'@SUM(1+1)");
+  assert.equal(_sanitizeCsvCell("\talert(1)"), "'\talert(1)");
+  assert.equal(_sanitizeCsvCell("Normal Company GmbH"), "Normal Company GmbH");
+  assert.equal(_sanitizeCsvCell(""), "");
 });
 
 test("Export - _cleanPhone strips prefixes and suffixes", () => {

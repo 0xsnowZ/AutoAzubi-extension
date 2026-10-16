@@ -6,7 +6,8 @@
 
 // ─── Shared Parser & Entity Decoder ───────────────────────────────────────────────
 
-const _sharedDomParser = typeof DOMParser !== "undefined" ? new DOMParser() : null;
+var _sharedDomParser = (typeof window !== "undefined" && window._sharedDomParser) || (typeof DOMParser !== "undefined" ? new DOMParser() : null);
+if (typeof window !== "undefined") window._sharedDomParser = _sharedDomParser;
 
 /**
  * Parses raw HTML string into a Document using a shared DOMParser instance.
@@ -19,9 +20,10 @@ function parseHtml(htmlStr) {
   return _sharedDomParser.parseFromString(htmlStr || "", "text/html");
 }
 
-const _sharedDecodeTextarea = typeof document !== "undefined" && typeof document.createElement === "function"
+var _sharedDecodeTextarea = (typeof window !== "undefined" && window._sharedDecodeTextarea) || (typeof document !== "undefined" && typeof document.createElement === "function"
   ? document.createElement("textarea")
-  : null;
+  : null);
+if (typeof window !== "undefined") window._sharedDecodeTextarea = _sharedDecodeTextarea;
 
 /**
  * Decodes HTML entities (e.g. &amp;, &#109;, &quot;) using a single reusable element.
@@ -85,7 +87,7 @@ function playAudioSafely(audio) {
 /**
  * Clean Promise wrappers for chrome.storage.local operations.
  */
-const StorageHelper = {
+var StorageHelper = (typeof window !== "undefined" && window.StorageHelper) || {
   get: (keys, defaultValue) =>
     new Promise((resolve) => {
       if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
@@ -126,6 +128,7 @@ const StorageHelper = {
       }
     }),
 };
+if (typeof window !== "undefined") window.StorageHelper = StorageHelper;
 
 // ─── Deduplication Helper ─────────────────────────────────────────────────────────
 
@@ -150,7 +153,8 @@ function isDuplicateEmail(data, email) {
 
 // ─── Sleep ───────────────────────────────────────────────────────────────────────
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+var sleep = (typeof window !== "undefined" && window.sleep) || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+if (typeof window !== "undefined") window.sleep = sleep;
 
 /**
  * Sleep with rate-limiting notification to the popup.
@@ -628,7 +632,8 @@ function extractWebsiteFromDoc(doc, currentHost = "") {
  * Cache mapping portal company profile URLs -> external company website URLs.
  * Avoids re-fetching the company profile page when a company has multiple job listings.
  */
-const companyProfileWebsiteCache = new Map();
+var companyProfileWebsiteCache = (typeof window !== "undefined" && window.companyProfileWebsiteCache) || new Map();
+if (typeof window !== "undefined") window.companyProfileWebsiteCache = companyProfileWebsiteCache;
 
 /**
  * Resolve the external company website for a job offer.
@@ -768,7 +773,8 @@ async function resolveCompanyWebsite(doc, currentHost = "") {
 /**
  * Shared domain crawl cache: avoids re-fetching the same company website in one session.
  */
-const crawledDomains = new Map(); // domain -> email or ''
+var crawledDomains = (typeof window !== "undefined" && window.crawledDomains) || new Map();
+if (typeof window !== "undefined") window.crawledDomains = crawledDomains; // domain -> email or ''
 
 /**
  * Crawl a company's website to find email from homepage / Impressum / Kontakt pages.
@@ -806,27 +812,11 @@ async function crawlWebsiteForEmail(websiteUrl, signal = null) {
       }
     }
 
-    // If the provided URL was a deep subpage, also check the root homepage
-    if (origin + "/" !== homeUrl) {
-      if (signal && signal.aborted) return "";
-      const originResp = await chrome.runtime.sendMessage({
-        action: "fetch_text_utf8",
-        url: origin + "/",
-      });
-      if (originResp && originResp.success && originResp.text) {
-        const originEmail = extractEmailFromHtml(originResp.text);
-        if (originEmail) {
-          console.log(`[DeepLookup] Found email on root homepage: ${originEmail}`);
-          return originEmail;
-        }
-      }
-    }
-
     // Step 2: Build prioritized contact URLs
     // Impressum has highest priority under German DDG/TMG § 5 (legal requirement for contact email)
     const contactCandidates = [];
 
-    // Dynamically scan for exact Impressum/Kontakt links from the page HTML
+    // Dynamically scan for exact Impressum/Kontakt links from the page HTML first
     const pageHtml = (homeResp && homeResp.success && homeResp.text) ? homeResp.text : "";
     if (pageHtml) {
       try {
@@ -860,24 +850,59 @@ async function crawlWebsiteForEmail(websiteUrl, signal = null) {
       } catch (e) {}
     }
 
-    // Standard German compliance fallback paths
+    // Step 3: Try exact dynamic Impressum/Kontakt links first (German DDG/TMG § 5 requires email here)
+    const uniqueContactUrls = [...new Set(contactCandidates)].filter((u) => u !== homeUrl && u !== origin + "/");
+    for (const contactUrl of uniqueContactUrls.slice(0, 2)) {
+      if (signal && signal.aborted) return "";
+      console.log(`[DeepLookup] Trying dynamic contact page: ${contactUrl}`);
+      const resp = await chrome.runtime.sendMessage({
+        action: "fetch_text_utf8",
+        url: contactUrl,
+      });
+      if (resp && resp.success && resp.text) {
+        const email = extractEmailFromHtml(resp.text);
+        if (email) {
+          console.log(`[DeepLookup] Found email on ${contactUrl}: ${email}`);
+          return email;
+        }
+      }
+    }
+
+    // Step 4: If no email found and the provided URL was a deep subpage, check root homepage
+    if (origin + "/" !== homeUrl) {
+      if (signal && signal.aborted) return "";
+      const originResp = await chrome.runtime.sendMessage({
+        action: "fetch_text_utf8",
+        url: origin + "/",
+      });
+      if (originResp && originResp.success && originResp.text) {
+        const originEmail = extractEmailFromHtml(originResp.text);
+        if (originEmail) {
+          console.log(`[DeepLookup] Found email on root homepage: ${originEmail}`);
+          return originEmail;
+        }
+      }
+    }
+
+    // Step 5: Standard German compliance fallback paths
     const standardPaths = ["/impressum", "/kontakt", "/imprint", "/de/impressum"];
+    const fallbackCandidates = [];
     for (const p of standardPaths) {
-      contactCandidates.push(new URL(p, origin).href);
+      fallbackCandidates.push(new URL(p, origin).href);
       if (baseUrl !== origin) {
         try {
-          contactCandidates.push(new URL(p, baseUrl + "/").href);
+          fallbackCandidates.push(new URL(p, baseUrl + "/").href);
         } catch (e) {}
       }
     }
 
-    // Deduplicate contact URLs, excluding what we already checked
-    const uniqueContactUrls = [...new Set(contactCandidates)].filter((u) => u !== homeUrl && u !== origin + "/");
+    const remainingFallbacks = [...new Set(fallbackCandidates)].filter(
+      (u) => u !== homeUrl && u !== origin + "/" && !uniqueContactUrls.includes(u)
+    );
 
-    // Step 3: Try contact pages in order of priority (up to first 3 to prevent timeout)
-    for (const contactUrl of uniqueContactUrls.slice(0, 3)) {
+    for (const contactUrl of remainingFallbacks.slice(0, 2)) {
       if (signal && signal.aborted) return "";
-      console.log(`[DeepLookup] Trying contact page: ${contactUrl}`);
+      console.log(`[DeepLookup] Trying standard fallback page: ${contactUrl}`);
       const resp = await chrome.runtime.sendMessage({
         action: "fetch_text_utf8",
         url: contactUrl,
@@ -950,22 +975,35 @@ function waitForElement(selector, timeoutMs = 5000) {
     const check =
       typeof selector === "function"
         ? selector
-        : () => document.querySelector(selector);
+        : () => (typeof document !== "undefined" && document.querySelector ? document.querySelector(selector) : null);
 
     const existing = check();
     if (existing) return resolve(existing);
 
+    const rootNode =
+      (typeof document !== "undefined" && (document.body || document.documentElement || document)) || null;
+
+    if (!rootNode || typeof MutationObserver === "undefined") {
+      return resolve(null);
+    }
+
+    let timerId = null;
     const observer = new MutationObserver(() => {
       const el = check();
       if (el) {
+        if (timerId) clearTimeout(timerId);
         observer.disconnect();
         resolve(el);
       }
     });
 
-    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      observer.observe(rootNode, { childList: true, subtree: true });
+    } catch (e) {
+      return resolve(null);
+    }
 
-    setTimeout(() => {
+    timerId = setTimeout(() => {
       observer.disconnect();
       resolve(null);
     }, timeoutMs);
@@ -1163,7 +1201,7 @@ async function triggerAutoExport(data, settings) {
  * Provides shared state, persistence, event handling, pause/resume loops,
  * deduplication, and finish hooks for all portal content scripts.
  */
-class BaseScraper {
+var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class BaseScraper {
   /**
    * @param {Object} options
    * @param {string} options.portalSource - Portal name (e.g. 'Ausbildung.de')
@@ -1259,10 +1297,17 @@ class BaseScraper {
       return;
     }
 
+    this._isScrapingLoopActive = true;
     this.isScraping = true;
     this.isPaused = false;
     this.targetLimit = limit || 50;
-    await StorageHelper.setMultiple({ isScraping: true, isPaused: false });
+    this.startTime = Date.now();
+    await StorageHelper.setMultiple({
+      isScraping: true,
+      isPaused: false,
+      scrapeStartTime: this.startTime,
+      activePortal: this.portalSource,
+    });
 
     if (reset) {
       this.scrapedData = [];
@@ -1372,6 +1417,8 @@ class BaseScraper {
   async saveSession(extra = {}) {
     return StorageHelper.setMultiple({
       scrapedData: this.scrapedData,
+      lastDisplayCount: this.portalCount,
+      activePortal: this.portalSource,
       [this.sessionKey]: {
         targetLimit: this.targetLimit,
         processedHits: this.processedHits,
@@ -1403,7 +1450,7 @@ class BaseScraper {
    * @param {boolean} [persist=false] - Whether to immediately write scrapedData to storage
    * @returns {boolean} True if lead was added, false if duplicate or limit reached
    */
-  addLead(lead, persist = false) {
+  addLead(lead, persist = true) {
     if (!lead || !lead.email) return false;
 
     const normalized = String(lead.email).trim().toLowerCase();
@@ -1419,7 +1466,11 @@ class BaseScraper {
     this.scrapedData.push(record);
     this.portalCount++;
     if (persist) {
-      StorageHelper.set("scrapedData", this.scrapedData);
+      StorageHelper.setMultiple({
+        scrapedData: this.scrapedData,
+        lastDisplayCount: this.portalCount,
+        activePortal: this.portalSource,
+      });
     }
     safeSendMessage({
       action: "progress",
@@ -1482,7 +1533,7 @@ class BaseScraper {
   }
 
   /**
-   * Complete scraping session.
+   * Complete scraping session and persist final metrics and history atomically.
    */
   async finish(extra = {}) {
     if (this.settings.notifyFinish) {
@@ -1491,11 +1542,32 @@ class BaseScraper {
     this.isScraping = false;
     this.isPaused = false;
     this.clearSession();
-    StorageHelper.setMultiple({
+
+    const durationMs = this.startTime ? Date.now() - this.startTime : 0;
+    const elapsedSec = Math.floor(durationMs / 1000);
+    const elapsedMin = elapsedSec / 60;
+    const minSec = `${Math.floor(elapsedSec / 60)}:${(elapsedSec % 60).toString().padStart(2, "0")}`;
+    const speedStr = elapsedMin > 0.1 ? (this.portalCount / elapsedMin).toFixed(1) + "/min" : "—";
+
+    // Persist final metrics and display count so popup displays correct values even if closed
+    await StorageHelper.setMultiple({
       scrapedData: this.scrapedData,
       isScraping: false,
       isPaused: false,
+      lastDisplayCount: this.portalCount,
+      finalElapsed: minSec,
+      finalSpeed: speedStr,
+      activePortal: this.portalSource,
     });
+
+    // Record session history and lifetime stats directly from scraper
+    await BaseScraper.recordSessionHistory({
+      count: this.portalCount,
+      portal: this.portalSource,
+      totalChecked: this.processedHits || this.portalCount,
+      durationMs,
+    });
+
     const autoExported = await Promise.resolve(triggerAutoExport(this.scrapedData, this.settings));
     safeSendMessage({
       action: "finished",
@@ -1504,6 +1576,55 @@ class BaseScraper {
       totalChecked: this.processedHits || this.portalCount,
       autoExported: Boolean(autoExported),
       ...extra,
+    });
+  }
+
+  /**
+   * Persist a completed scraping session to history and update lifetime statistics atomically.
+   */
+  static async recordSessionHistory({ count, portal = "Unknown", totalChecked, durationMs = 0 }) {
+    const evaluated = typeof totalChecked === "number" && totalChecked >= count ? totalChecked : count;
+    const result = await StorageHelper.get(["scrapingHistory", "lifetimeStats"]);
+    const history = result.scrapingHistory || [];
+    let stats = result.lifetimeStats;
+
+    if (!stats || typeof stats.totalLeads !== "number") {
+      stats = { totalLeads: 0, totalChecked: 0, sessionsCount: 0, portalStats: {} };
+      history.forEach((s) => {
+        const p = s.portal || "Unknown";
+        const leads = s.leadsFound || 0;
+        const checked = s.totalChecked || leads;
+        stats.totalLeads += leads;
+        stats.totalChecked += checked;
+        stats.sessionsCount += 1;
+        if (!stats.portalStats[p]) stats.portalStats[p] = { leads: 0, checked: 0 };
+        stats.portalStats[p].leads += leads;
+        stats.portalStats[p].checked += checked;
+      });
+    }
+
+    stats.totalLeads = (stats.totalLeads || 0) + count;
+    stats.totalChecked = (stats.totalChecked || 0) + evaluated;
+    stats.sessionsCount = (stats.sessionsCount || 0) + 1;
+
+    if (!stats.portalStats) stats.portalStats = {};
+    if (!stats.portalStats[portal]) stats.portalStats[portal] = { leads: 0, checked: 0 };
+    stats.portalStats[portal].leads += count;
+    stats.portalStats[portal].checked += evaluated;
+
+    history.unshift({
+      id: Date.now().toString(36),
+      portal,
+      date: new Date().toISOString(),
+      leadsFound: count,
+      totalChecked: evaluated,
+      durationMs: durationMs || 0,
+    });
+    if (history.length > 20) history.length = 20;
+
+    await StorageHelper.setMultiple({
+      scrapingHistory: history,
+      lifetimeStats: stats,
     });
   }
 
@@ -1553,19 +1674,38 @@ class BaseScraper {
             sendResponse({ status: "reset" });
           },
           getData: async (request, sendResponse) => {
-            const fresh = await StorageHelper.get(["scrapedData"]);
-            if (fresh.scrapedData) {
-              this.scrapedData = fresh.scrapedData;
+            // Never clobber active in-memory leads with stale disk storage
+            if (!this.scrapedData || this.scrapedData.length === 0) {
+              const fresh = await StorageHelper.get(["scrapedData"]);
+              if (fresh && fresh.scrapedData && Array.isArray(fresh.scrapedData)) {
+                this.scrapedData = fresh.scrapedData;
+                this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+              }
+            } else {
+              StorageHelper.setMultiple({
+                scrapedData: this.scrapedData,
+                lastDisplayCount: this.portalCount,
+                activePortal: this.portalSource,
+              });
             }
-            sendResponse({ data: this.scrapedData });
+            sendResponse({ data: this.scrapedData || [] });
           },
           getInitialInfo: async (request, sendResponse) => {
-            const fresh = await StorageHelper.get(["scrapedData"]);
-            if (fresh.scrapedData) {
-              this.scrapedData = fresh.scrapedData;
+            // Never clobber active in-memory leads with stale disk storage
+            if (!this.scrapedData || this.scrapedData.length === 0) {
+              const fresh = await StorageHelper.get(["scrapedData"]);
+              if (fresh && fresh.scrapedData && Array.isArray(fresh.scrapedData)) {
+                this.scrapedData = fresh.scrapedData;
+              }
+            } else {
+              StorageHelper.setMultiple({
+                scrapedData: this.scrapedData,
+                lastDisplayCount: this.portalCount,
+                activePortal: this.portalSource,
+              });
             }
             const total = await Promise.resolve(this.countResults());
-            this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+            this.portalCount = (this.scrapedData || []).filter((d) => d.source === this.portalSource).length;
             sendResponse({
               total,
               scrapedCount: this.portalCount,
@@ -1581,6 +1721,10 @@ class BaseScraper {
       )
     );
   }
+}
+
+if (typeof window !== "undefined") {
+  window.BaseScraper = BaseScraper;
 }
 
 // ─── Module Export for Node Unit Tests ──────────────────────────────────────────

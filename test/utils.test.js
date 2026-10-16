@@ -60,3 +60,115 @@ test("Utils - BaseScraper maintains O(1) _seenEmails Set", () => {
   assert.equal(scraper._seenEmails.size, 0);
   assert.equal(scraper._seenEmails.has("lead1@test.de"), false);
 });
+
+test("Utils - BaseScraper.recordSessionHistory updates history and lifetimeStats atomically", async () => {
+  let stored = {};
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const res = {};
+          keys.forEach((k) => { res[k] = stored[k]; });
+          return cb ? cb(res) : Promise.resolve(res);
+        },
+        set: (items, cb) => {
+          Object.assign(stored, items);
+          return cb ? cb() : Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete stored[k]);
+          return cb ? cb() : Promise.resolve();
+        },
+      },
+    },
+    runtime: {
+      sendMessage: () => Promise.resolve(),
+    },
+  };
+
+  await utils.BaseScraper.recordSessionHistory({
+    count: 25,
+    portal: "Ausbildung.de",
+    totalChecked: 30,
+    durationMs: 45000,
+  });
+
+  assert.equal(stored.scrapingHistory.length, 1);
+  assert.equal(stored.scrapingHistory[0].leadsFound, 25);
+  assert.equal(stored.scrapingHistory[0].portal, "Ausbildung.de");
+  assert.equal(stored.lifetimeStats.totalLeads, 25);
+  assert.equal(stored.lifetimeStats.totalChecked, 30);
+  assert.equal(stored.lifetimeStats.sessionsCount, 1);
+  assert.equal(stored.lifetimeStats.portalStats["Ausbildung.de"].leads, 25);
+
+  // Second session from another portal
+  await utils.BaseScraper.recordSessionHistory({
+    count: 10,
+    portal: "Arbeitsagentur",
+    totalChecked: 12,
+    durationMs: 20000,
+  });
+
+  assert.equal(stored.scrapingHistory.length, 2);
+  assert.equal(stored.lifetimeStats.totalLeads, 35);
+  assert.equal(stored.lifetimeStats.totalChecked, 42);
+  assert.equal(stored.lifetimeStats.sessionsCount, 2);
+  assert.equal(stored.lifetimeStats.portalStats["Arbeitsagentur"].leads, 10);
+});
+
+test("Utils - BaseScraper.start synchronously sets _isScrapingLoopActive", async () => {
+  const scraper = new utils.BaseScraper({ portalSource: "TestPortal" });
+  let loopStarted = false;
+  scraper.scrape = async () => {
+    loopStarted = true;
+  };
+
+  const startPromise = scraper.start(10, false);
+  // Verify flag is set immediately and synchronously before await finishes
+  assert.equal(scraper._isScrapingLoopActive, true);
+  await startPromise;
+  assert.equal(loopStarted, true);
+  assert.equal(scraper._isScrapingLoopActive, false);
+});
+
+test("Utils - BaseScraper.initMessageListener getData and getInitialInfo preserve in-memory leads against stale storage", async () => {
+  const scraper = new utils.BaseScraper({ portalSource: "TestPortal" });
+  scraper.scrapedData = [
+    { email: "a@test.de", company: "A", source: "TestPortal" },
+    { email: "b@test.de", company: "B", source: "TestPortal" },
+    { email: "c@test.de", company: "C", source: "TestPortal" },
+  ];
+  scraper.portalCount = 3;
+
+  // Stale storage only has 1 lead
+  global.chrome.storage.local.get = (keys, cb) => {
+    cb({ scrapedData: [{ email: "a@test.de", company: "A", source: "TestPortal" }] });
+  };
+  let storedPayload = null;
+  global.chrome.storage.local.set = (obj, cb) => {
+    storedPayload = obj;
+    if (cb) cb();
+  };
+
+  // Trigger getInitialInfo
+  let initialInfoResp = null;
+  let messageHandler = null;
+  global.chrome = global.chrome || {};
+  global.chrome.runtime = global.chrome.runtime || {};
+  global.chrome.runtime.onMessage = { addListener: (fn) => { messageHandler = fn; } };
+  scraper.attachMessageListener();
+  await messageHandler({ action: "getInitialInfo" }, {}, (res) => { initialInfoResp = res; });
+
+  // Must retain all 3 leads, NOT shrink to 1
+  assert.equal(scraper.scrapedData.length, 3);
+  assert.equal(scraper.portalCount, 3);
+  assert.equal(initialInfoResp.scrapedCount, 3);
+  assert.equal(storedPayload.lastDisplayCount, 3);
+
+  // Trigger getData
+  let dataResp = null;
+  await messageHandler({ action: "getData" }, {}, (res) => { dataResp = res; });
+  assert.equal(dataResp.data.length, 3);
+  assert.equal(scraper.scrapedData.length, 3);
+});
+

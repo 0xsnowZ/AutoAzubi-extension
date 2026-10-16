@@ -3,9 +3,11 @@
  * Handles fetch proxy for cross-origin requests
  */
 
-// Open welcome page on first install
+// Open welcome page on first install and initialize badge
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onInstalled) {
   chrome.runtime.onInstalled.addListener((details) => {
+    chrome.action.setBadgeBackgroundColor({ color: "#6366f1" });
+    chrome.action.setBadgeText({ text: "" });
     if (details.reason === "install") {
       chrome.tabs.create({ url: "welcome.html" });
     }
@@ -162,7 +164,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
     }
 
     // ── Extension Icon Badge (Tab-Scoped) ──────────────────────────────────────
-    const targetTabId = sender?.tab?.id;
+    const targetTabId = request.tabId || sender?.tab?.id;
 
     if (request.action === "progress" && request.count !== undefined) {
       const text = request.count > 0 ? String(request.count) : "";
@@ -191,13 +193,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
   });
 }
 
-if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onInstalled) {
-  chrome.runtime.onInstalled.addListener(() => {
-    console.log("Extension installed/updated");
-    chrome.action.setBadgeBackgroundColor({ color: "#6366f1" });
-    chrome.action.setBadgeText({ text: "" });
-  });
-}
+
 
 // Expose for Node unit testing
 if (typeof module !== "undefined" && module.exports) {

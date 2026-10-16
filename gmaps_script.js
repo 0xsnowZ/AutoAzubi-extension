@@ -1,7 +1,7 @@
 // gmaps_script.js - Scraper for Google Maps / DasÖrtliche overlay using Unified BaseScraper
 console.log("GMaps script injected for DasÖrtliche scraping overlay");
 
-class GMapsScraper extends BaseScraper {
+var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || class GMapsScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
   constructor() {
     super({
       portalSource: "Google Maps",
@@ -75,10 +75,11 @@ class GMapsScraper extends BaseScraper {
   async countResults() {
     let { keyword, city } = this.extractKwAndCity();
 
-    const stored = await StorageHelper.get(["lastGmapsKw", "lastGmapsCity"]);
-    if (stored.lastGmapsKw && stored.lastGmapsCity) {
-      keyword = stored.lastGmapsKw;
-      city = stored.lastGmapsCity;
+    // If live page query is incomplete, fall back to stored popup search query
+    if (!keyword || !city) {
+      const stored = await StorageHelper.get(["lastGmapsKw", "lastGmapsCity"]);
+      if (!keyword && stored.lastGmapsKw) keyword = stored.lastGmapsKw;
+      if (!city && stored.lastGmapsCity) city = stored.lastGmapsCity;
     }
 
     if (!keyword || !city) return "?";
@@ -298,7 +299,7 @@ class GMapsScraper extends BaseScraper {
               link: detailUrl,
               website: websiteUrl || "",
             },
-            false
+            true
           );
         }
       }
@@ -313,11 +314,11 @@ class GMapsScraper extends BaseScraper {
   async scrape() {
     let { keyword, city } = this.extractKwAndCity();
 
-    // Prioritize keywords entered by user in popup
-    const stored = await StorageHelper.get(["lastGmapsKw", "lastGmapsCity"]);
-    if (stored.lastGmapsKw && stored.lastGmapsCity) {
-      keyword = stored.lastGmapsKw;
-      city = stored.lastGmapsCity;
+    // If live page query is incomplete, fall back to stored popup search query
+    if (!keyword || !city) {
+      const stored = await StorageHelper.get(["lastGmapsKw", "lastGmapsCity"]);
+      if (!keyword && stored.lastGmapsKw) keyword = stored.lastGmapsKw;
+      if (!city && stored.lastGmapsCity) city = stored.lastGmapsCity;
     }
 
     if (!keyword || !city) {
@@ -442,10 +443,16 @@ class GMapsScraper extends BaseScraper {
   }
 }
 
+if (typeof window !== "undefined") {
+  window.GMapsScraper = GMapsScraper;
+}
+
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
-  const gmapsScraper = new GMapsScraper();
-  gmapsScraper.init();
+  if (!window._gmapsScraperInstance) {
+    window._gmapsScraperInstance = new GMapsScraper();
+    window._gmapsScraperInstance.init();
+  }
 }
 
 if (typeof module !== "undefined" && module.exports) {

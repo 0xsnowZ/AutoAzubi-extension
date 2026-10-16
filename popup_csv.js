@@ -6,7 +6,8 @@
 // ── Shared Helpers ──────────────────────────────────────────────────────────────
 
 // Reusable element or fallback for decoding HTML entities
-const _exportDecodeEl = typeof document !== "undefined" ? document.createElement("textarea") : null;
+var _exportDecodeEl = (typeof window !== "undefined" && window._exportDecodeEl) || (typeof document !== "undefined" ? document.createElement("textarea") : null);
+if (typeof window !== "undefined") window._exportDecodeEl = _exportDecodeEl;
 function _decodeEntities(str) {
   if (!str) return "";
   if (typeof decodeHtmlEntities === "function") {
@@ -60,6 +61,12 @@ function _splitAddress(raw) {
   if (plzOnly) {
     return { street: "", plz: plzOnly[1], city: plzOnly[2].trim() };
   }
+  // Single city fallback: no digits, no common street markers, not a remote/region keyword
+  const hasStreetMarker = /\b(str|str\.|straße|strasse|weg|allee|platz|gasse|ring|damm|ufer|chaussee|zeile|hof|markt)\b/i.test(addr);
+  const isSpecialLocation = /\b(remote|deutschlandweit|bundesweit|homeoffice|standort|nach vereinbarung)\b|\//i.test(addr);
+  if (!/\d/.test(addr) && !hasStreetMarker && !isSpecialLocation && addr.length > 0) {
+    return { street: "", plz: "", city: addr };
+  }
   return { street: addr, plz: "", city: "" };
 }
 
@@ -90,7 +97,7 @@ function _deduplicateData(data) {
   });
 }
 
-const _exportHeaders = [
+var _exportHeaders = [
   "Company Name",
   "Email",
   "Street",
@@ -178,6 +185,20 @@ function copyEmailsToClipboard(data) {
 }
 
 /**
+ * Sanitize a CSV cell to prevent CSV Formula Injection (CWE-1236).
+ * Formulas starting with =, +, -, @, \t, or \r are prefixed with an apostrophe.
+ * @param {*} val - Cell value
+ * @returns {string} - Sanitized string
+ */
+function _sanitizeCsvCell(val) {
+  let str = String(val === null || val === undefined ? "" : val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = "'" + str;
+  }
+  return str;
+}
+
+/**
  * Download scraped data as a clean UTF-8 CSV file with BOM for Excel compatibility.
  * @param {Array<Object>} data - Array of scraped lead objects
  */
@@ -186,10 +207,11 @@ function downloadCSV(data) {
   const rows = [_exportHeaders, ...data.map(_rowToArray)];
 
   const csvContent = rows
-    .map((r) =>
+    .map((r, rowIndex) =>
       r
         .map((cell) => {
-          const str = String(cell || "").replace(/"/g, '""');
+          let str = rowIndex > 0 ? _sanitizeCsvCell(cell) : String(cell || "");
+          str = str.replace(/"/g, '""');
           return `"${str}"`;
         })
         .join(",")
@@ -248,6 +270,7 @@ function downloadExcel(data) {
 
 // Expose on window if in browser environment
 if (typeof window !== "undefined") {
+  window._sanitizeCsvCell = _sanitizeCsvCell;
   window.downloadCSV = downloadCSV;
   window.downloadExcel = downloadExcel;
   window.copyEmailsToClipboard = copyEmailsToClipboard;
@@ -263,6 +286,7 @@ if (typeof module !== "undefined" && module.exports) {
     _rowToArray,
     _extractUniqueEmails,
     _exportHeaders,
+    _sanitizeCsvCell,
     downloadCSV,
     downloadExcel,
     copyEmailsToClipboard,

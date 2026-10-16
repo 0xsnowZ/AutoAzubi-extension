@@ -5,7 +5,7 @@
 // eliminating Next.js hydration race conditions, tab flickering, and session loss.
 // Fallback: If fetch has no links, checks live DOM and 'Mehr Ergebnisse laden' button.
 
-class AusbildungScraper extends BaseScraper {
+var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScraper) || class AusbildungScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
   constructor() {
     super({
       portalSource: "Ausbildung.de",
@@ -310,13 +310,14 @@ class AusbildungScraper extends BaseScraper {
               website: website || "",
               phone,
             },
-            false
+            true
           );
 
           if (added) {
             console.log(
               `[Ausbildung] ✓ (${this.portalCount}/${this.targetLimit}): ${company} <${email}>`
             );
+            await this.saveSession();
           }
         } catch (err) {
           console.error(`[Ausbildung] Error processing ${jobUrl}:`, err);
@@ -356,10 +357,16 @@ class AusbildungScraper extends BaseScraper {
   }
 }
 
+if (typeof window !== "undefined") {
+  window.AusbildungScraper = AusbildungScraper;
+}
+
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
-  const ausbildungScraper = new AusbildungScraper();
-  ausbildungScraper.init();
+  if (!window._ausbildungScraperInstance) {
+    window._ausbildungScraperInstance = new AusbildungScraper();
+    window._ausbildungScraperInstance.init();
+  }
 }
 
 if (typeof module !== "undefined" && module.exports) {

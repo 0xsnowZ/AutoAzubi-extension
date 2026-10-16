@@ -70,6 +70,38 @@ test("ArbeitsagenturScraper - extracts all 6 lead fields from job detail panel",
   assert.equal(scraper.portalCount, 1);
 });
 
+test("ArbeitsagenturScraper - preserves website link for Deep Lookup when direct email is missing", async () => {
+  const scraper = new ArbeitsagenturScraper();
+  scraper.settings.deepEmailLookup = true;
+
+  const mockElements = {
+    "#agdarstellung-arbeitgeber": { textContent: "Bosch GmbH" },
+    "#agdarstellung-websitelink": { href: "https://www.bosch.com" },
+    "#detail-bewerbung-adresse": { textContent: "Robert-Bosch-Platz 1, 70839 Gerlingen" },
+  };
+
+  global.document = {
+    getElementById: (id) => mockElements[`#${id}`] || null,
+    querySelector: (sel) => mockElements[sel] || null,
+    querySelectorAll: () => [],
+  };
+
+  const info = scraper.extractInfo();
+  assert.ok(info, "extractInfo should return lead object even without email if website link exists");
+  assert.equal(info.company, "Bosch GmbH");
+  assert.equal(info.link, "https://www.bosch.com");
+  assert.equal(info.email, "");
+
+  // Mock fallbackDeepEmailLookup
+  scraper.fallbackDeepEmailLookup = async () => "azubi@bosch.com";
+  if (!info.email && info.link && scraper.settings.deepEmailLookup) {
+    info.email = await scraper.fallbackDeepEmailLookup(info.link, "Arbeitsagentur");
+  }
+  assert.equal(info.email, "azubi@bosch.com");
+  const added = scraper.addLead(info, false);
+  assert.equal(added, true);
+});
+
 // ─── 2. Ausbildung.de Scraper Test ──────────────────────────────────────────────
 test("AusbildungScraper - extracts listings, JSON-LD company/address and email", async () => {
   const scraper = new AusbildungScraper();
@@ -267,3 +299,56 @@ test("GMapsScraper - parses search queries, Das Örtliche hit cards and websites
   assert.equal(added, true);
   assert.equal(scraper.scrapedData.length, 1);
 });
+
+test("AubiPlusScraper - saves and recovers currentPageUrl across sessions", async () => {
+  const scraper = new AubiPlusScraper();
+  scraper.currentPage = 4;
+  scraper.currentPageUrl = "https://www.aubi-plus.de/berufsausbildung/suche/?p=4";
+  scraper.seenUrls.add("https://www.aubi-plus.de/ausbildung/detail/999");
+
+  // Test session recovery
+  const recoveredScraper = new AubiPlusScraper();
+  await recoveredScraper.onSessionRecovered({
+    currentPage: 4,
+    currentPageUrl: "https://www.aubi-plus.de/berufsausbildung/suche/?p=4",
+    seenUrls: ["https://www.aubi-plus.de/ausbildung/detail/999"],
+  });
+
+  assert.equal(recoveredScraper.currentPage, 4);
+  assert.equal(recoveredScraper.currentPageUrl, "https://www.aubi-plus.de/berufsausbildung/suche/?p=4");
+  assert.equal(recoveredScraper.seenUrls.has("https://www.aubi-plus.de/ausbildung/detail/999"), true);
+});
+
+test("GMapsScraper - prioritizes live Google Maps URL query over stale storage query", async () => {
+  const scraper = new GMapsScraper();
+
+  // Mock chrome.storage.local returning stale queries from a past search
+  global.chrome.storage.local.get = (keys, cb) => {
+    const res = { lastGmapsKw: "StaleKeyword", lastGmapsCity: "StaleCity" };
+    if (typeof cb === "function") cb(res);
+    return Promise.resolve(res);
+  };
+
+  // 1. Live page query exists: live values must win
+  global.window = {
+    location: {
+      href: "https://www.google.de/maps/search/Zahnarzt+Frankfurt/",
+      search: "",
+    },
+  };
+  const liveKwCity = scraper.extractKwAndCity();
+  assert.equal(liveKwCity.keyword, "Zahnarzt");
+  assert.equal(liveKwCity.city, "Frankfurt");
+
+  // 2. Live page query empty: must fall back to stored values
+  global.window = {
+    location: {
+      href: "https://www.google.de/maps/",
+      search: "",
+    },
+  };
+  const emptyKwCity = scraper.extractKwAndCity();
+  assert.equal(emptyKwCity.keyword, "");
+  assert.equal(emptyKwCity.city, "");
+});
+

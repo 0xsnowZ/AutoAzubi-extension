@@ -1,6 +1,4 @@
-// azubi_script.js - Scraper for azubi.de using Unified BaseScraper
-
-class AzubiScraper extends BaseScraper {
+var AzubiScraper = (typeof window !== "undefined" && window.AzubiScraper) || class AzubiScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
   constructor() {
     super({
       portalSource: "Azubi.de",
@@ -248,7 +246,7 @@ class AzubiScraper extends BaseScraper {
               website: website || "",
               phone,
             },
-            false
+            true
           );
 
           if (added) {
@@ -256,6 +254,7 @@ class AzubiScraper extends BaseScraper {
               `[Azubi] Extracted (${this.portalCount}/${this.targetLimit}):`,
               { company, email, address, phone }
             );
+            await this.saveSession();
           }
         } catch (err) {
           console.error("[Azubi] Error fetching:", jobUrl, err);
@@ -278,10 +277,16 @@ class AzubiScraper extends BaseScraper {
   }
 }
 
+if (typeof window !== "undefined") {
+  window.AzubiScraper = AzubiScraper;
+}
+
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
-  const azubiScraper = new AzubiScraper();
-  azubiScraper.init();
+  if (!window._azubiScraperInstance) {
+    window._azubiScraperInstance = new AzubiScraper();
+    window._azubiScraperInstance.init();
+  }
 }
 
 if (typeof module !== "undefined" && module.exports) {

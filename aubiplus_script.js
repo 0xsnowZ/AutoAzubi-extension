@@ -1,6 +1,4 @@
-// aubiplus_script.js - Scraper for aubi-plus.de using Unified BaseScraper
-
-class AubiPlusScraper extends BaseScraper {
+var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) || class AubiPlusScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
   constructor() {
     super({
       portalSource: "Aubi-Plus.de",
@@ -9,9 +7,21 @@ class AubiPlusScraper extends BaseScraper {
 
     this.seenUrls = new Set();
     this.currentPage = 1;
+    this.currentPageUrl = "";
     this.emptyPageCount = 0;
     this.MAX_EMPTY_PAGES = 10;
     this.BATCH_SIZE = 5;
+  }
+
+  /**
+   * Reset scraper state and saved session.
+   */
+  async reset() {
+    this.currentPage = 1;
+    this.currentPageUrl = "";
+    this.seenUrls.clear();
+    this.emptyPageCount = 0;
+    await super.reset();
   }
 
   /**
@@ -42,6 +52,7 @@ class AubiPlusScraper extends BaseScraper {
    */
   async onSessionRecovered(session) {
     this.currentPage = session.currentPage || 1;
+    this.currentPageUrl = session.currentPageUrl || "";
     this.seenUrls = new Set(session.seenUrls || []);
     await super.onSessionRecovered(session);
   }
@@ -52,6 +63,7 @@ class AubiPlusScraper extends BaseScraper {
   async saveSession(extra = {}) {
     return super.saveSession({
       currentPage: this.currentPage,
+      currentPageUrl: this.currentPageUrl || (typeof window !== "undefined" ? window.location.href : ""),
       seenUrls: Array.from(this.seenUrls),
       ...extra,
     });
@@ -91,6 +103,18 @@ class AubiPlusScraper extends BaseScraper {
     }
 
     let docToSearch = document;
+
+    // If resuming from a later page, fetch that page's HTML to start docToSearch at the correct page
+    if (this.currentPage > 1 && this.currentPageUrl && typeof fetchWithRetry === "function") {
+      try {
+        console.log(`[AubiPlus] Resuming at page ${this.currentPage}: ${this.currentPageUrl}`);
+        const res = await fetchWithRetry(this.currentPageUrl);
+        const text = await res.text();
+        docToSearch = parseHtml(text);
+      } catch (e) {
+        console.error("[AubiPlus] Error resuming at pageUrl, falling back to document:", e);
+      }
+    }
 
     while (this.canContinue()) {
       if (!(await this.waitIfPaused())) return;
@@ -138,6 +162,7 @@ class AubiPlusScraper extends BaseScraper {
           const res = await fetchWithRetry(nextUrl);
           const text = await res.text();
           docToSearch = parseHtml(text);
+          this.currentPageUrl = nextUrl;
         } catch (e) {
           console.error("[AubiPlus] Error fetching next page", e);
           break;
@@ -322,12 +347,11 @@ class AubiPlusScraper extends BaseScraper {
               website: website || "",
               phone: phone,
             },
-            false
+            true
           );
         }
 
         // Save once per batch
-        await StorageHelper.set("scrapedData", this.scrapedData);
         await this.saveSession();
 
         // Anti-bot delay between batches
@@ -342,10 +366,16 @@ class AubiPlusScraper extends BaseScraper {
   }
 }
 
+if (typeof window !== "undefined") {
+  window.AubiPlusScraper = AubiPlusScraper;
+}
+
 // ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
-  const aubiPlusScraper = new AubiPlusScraper();
-  aubiPlusScraper.init();
+  if (!window._aubiPlusScraperInstance) {
+    window._aubiPlusScraperInstance = new AubiPlusScraper();
+    window._aubiPlusScraperInstance.init();
+  }
 }
 
 if (typeof module !== "undefined" && module.exports) {

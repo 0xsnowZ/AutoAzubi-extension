@@ -422,6 +422,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         "finalElapsed",
         "finalSpeed",
         "lastDisplayCount",
+        "activePortal",
       ],
       (result) => {
         // Dismiss skeleton loader after data is ready
@@ -468,17 +469,29 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         if (result.isScraping) {
-          // Check if the content script is actually running or if this is stale state
-          sendMessageToTab({ action: "getInitialInfo" }, (response) => {
-            if (response && (response.isScraping || response.isPaused)) {
-              // Content script is alive — show real state
-              updateUI(response.isPaused ? "paused" : "running");
-            } else {
-              // Content script not responding — stale state from browser restart
-              showResumeBanner(result.scrapedData ? result.scrapedData.length : 0);
-              updateUI("idle");
-            }
-          });
+          const currentPortal = activePortalLabel || detectActivePortal(tab ? tab.url : "");
+          const isSamePortal = !result.activePortal || !currentPortal || result.activePortal === currentPortal;
+
+          if (isSamePortal) {
+            sendMessageToTab({ action: "getInitialInfo" }, (response) => {
+              if (response && (response.isScraping || response.isPaused)) {
+                // Content script is alive — show real state and accurate live count
+                if (response.scrapedCount !== undefined) {
+                  countDisplay.innerText = response.scrapedCount;
+                  updateProgress();
+                }
+                updateUI(response.isPaused ? "paused" : "running");
+              } else {
+                // Content script not responding — stale state from browser restart
+                showResumeBanner(result.scrapedData ? result.scrapedData.length : 0);
+                updateUI("idle");
+              }
+            });
+          } else {
+            // Another portal is currently scraping in a background tab
+            showResumeBanner(result.scrapedData ? result.scrapedData.length : 0, result.activePortal);
+            updateUI("idle");
+          }
         } else if (result.scrapedData && result.scrapedData.length > 0) {
           updateUI("finished");
           // Restore final metrics for finished state
@@ -492,7 +505,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     );
   }
 
-  function showResumeBanner(leadCount) {
+  function showResumeBanner(leadCount, portalName = "") {
     // Remove existing banner if any
     const existing = document.getElementById("resume-banner");
     if (existing) existing.remove();
@@ -500,6 +513,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     const banner = document.createElement("div");
     banner.id = "resume-banner";
     banner.className = "resume-banner";
+    const descText = portalName
+      ? `${portalName}: ${i18n[currentLang]["resumeBannerDesc"].replace("{count}", leadCount)}`
+      : i18n[currentLang]["resumeBannerDesc"].replace("{count}", leadCount);
+
     banner.innerHTML = `
       <div class="resume-banner-icon">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -509,7 +526,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       </div>
       <div class="resume-banner-text">
         <strong>${i18n[currentLang]["resumeBannerTitle"]}</strong>
-        <span>${i18n[currentLang]["resumeBannerDesc"].replace("{count}", leadCount)}</span>
+        <span>${descText}</span>
       </div>
       <button class="resume-banner-dismiss" id="resume-banner-dismiss" title="Dismiss">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -527,8 +544,10 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     document.getElementById("resume-banner-dismiss").addEventListener("click", () => {
       banner.remove();
-      // Clear stale scraping state
-      chrome.storage.local.set({ isScraping: false, isPaused: false });
+      // Only clear scraping state if we are on the same portal or no active portal is specified
+      if (!portalName || portalName === activePortalLabel) {
+        chrome.storage.local.set({ isScraping: false, isPaused: false });
+      }
     });
   }
 
@@ -629,8 +648,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (!url) return false;
     // Loosen to cover search results and landing pages
     return (
-      url.includes("arbeitsagentur.de/jobsuche/") ||
-      url.includes("arbeitsagentur.de/ksw/ergebnisliste") ||
+      url.includes("arbeitsagentur.de") ||
       url.includes("ausbildung.de") ||
       url.includes("aubi-plus.de") ||
       url.includes("azubi.de") ||
@@ -1008,7 +1026,9 @@ document.addEventListener("DOMContentLoaded", async () => {
           updateProgress();
           updateUI("idle");
           chrome.storage.local.set({ lastDisplayCount: 0 });
-          chrome.runtime.sendMessage({ action: "badgeClear" });
+          chrome.tabs.query({ active: true, currentWindow: true }).then(([currentActiveTab]) => {
+            chrome.runtime.sendMessage({ action: "badgeClear", tabId: currentActiveTab?.id });
+          });
           showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
           // Auto-recount after reset
           sendMessageToTab({ action: "countResults" }, (countResponse) => {
@@ -1212,9 +1232,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         `${i18n[currentLang]["toastFinished"]} — ${count} leads`,
         "success",
       );
-      PopupHistory.save(count, detectActivePortalName(), request.totalChecked);
       if (historyView && historyView.classList.contains("active-view")) {
-        PopupHistory.render(historyList, historyEmpty);
+        PopupHistory.render(historyList, historyEmpty, currentLang);
       }
       updatePreviewFromStorage(true);
 
@@ -1238,6 +1257,17 @@ document.addEventListener("DOMContentLoaded", async () => {
   // ─── Data Preview (Group 3) ─────────────────────────────────────────────────
   let _lastPreviewUpdate = 0;
   let _previewThrottleTimer = null;
+  let _lastRenderedLength = -1;
+  let _lastRenderedFirstEmail = null;
+
+  const previewSection = document.getElementById("preview-section");
+  if (previewSection) {
+    previewSection.addEventListener("toggle", () => {
+      if (previewSection.open) {
+        updatePreviewFromStorage(true);
+      }
+    });
+  }
 
   function updatePreviewFromStorage(force = false) {
     const now = Date.now();
@@ -1272,12 +1302,28 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     previewCount.textContent = data.length;
     if (data.length === 0) {
+      _lastRenderedLength = 0;
+      _lastRenderedFirstEmail = null;
       previewEmpty.classList.remove("hidden");
       previewTableWrap.classList.add("hidden");
+      previewTbody.innerHTML = "";
       return;
     }
     previewEmpty.classList.add("hidden");
     previewTableWrap.classList.remove("hidden");
+
+    // Avoid DOM recreation if the details section is collapsed
+    if (previewSection && !previewSection.open) {
+      return;
+    }
+
+    const firstEmail = data.length > 0 ? data[data.length - 1].email : null;
+    if (data.length === _lastRenderedLength && firstEmail === _lastRenderedFirstEmail) {
+      return; // DOM rows are already identical
+    }
+    _lastRenderedLength = data.length;
+    _lastRenderedFirstEmail = firstEmail;
+
     // Show last 50 entries, most recent first
     const recent = data.slice(-50).reverse();
     const fragment = document.createDocumentFragment();
