@@ -599,8 +599,15 @@ body[data-theme="dark"] .active-site-badge {
 }
 
 @keyframes ring-idle-breathe {
-  from { opacity: 0.6; transform: scale(0.97); }
-  to { opacity: 1; transform: scale(1); }
+  from {
+    opacity: 0.6;
+    transform: scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 /* Confetti canvas overlay */
@@ -617,17 +624,40 @@ body[data-theme="dark"] .active-site-badge {
 
 /* Milestone celebration animations */
 @keyframes milestone-pop {
-  0% { transform: scale(1); }
-  25% { transform: scale(1.25); color: var(--accent); }
-  50% { transform: scale(0.95); }
-  75% { transform: scale(1.08); }
-  100% { transform: scale(1); }
+  0% {
+    transform: scale(1);
+  }
+
+  25% {
+    transform: scale(1.25);
+    color: var(--accent);
+  }
+
+  50% {
+    transform: scale(0.95);
+  }
+
+  75% {
+    transform: scale(1.08);
+  }
+
+  100% {
+    transform: scale(1);
+  }
 }
 
 @keyframes milestone-ring-glow {
-  0% { filter: drop-shadow(0 0 0 transparent); }
-  30% { filter: drop-shadow(0 0 12px rgba(99, 102, 241, 0.5)); }
-  100% { filter: drop-shadow(0 0 0 transparent); }
+  0% {
+    filter: drop-shadow(0 0 0 transparent);
+  }
+
+  30% {
+    filter: drop-shadow(0 0 12px rgba(99, 102, 241, 0.5));
+  }
+
+  100% {
+    filter: drop-shadow(0 0 0 transparent);
+  }
 }
 
 .count-num.milestone-pop {
@@ -983,15 +1013,15 @@ input::placeholder {
 }
 
 .btn-copy {
-  background: rgba(99, 102, 241, 0.08);
-  color: var(--accent);
-  border: 1px solid rgba(99, 102, 241, 0.2);
+  background: rgba(178, 88, 90, 0.08);
+  color: #b2585a;
+  border: 1px solid rgba(178, 88, 90, 0.2);
 }
 
 .btn-copy:not(:disabled):hover {
-  background: var(--accent);
+  background: #b2585a;
   color: #ffffff;
-  border-color: var(--accent);
+  border-color: #b2585a;
   box-shadow: none;
   transform: translateY(-1px);
 }
@@ -1562,8 +1592,13 @@ body[data-theme="dark"] .gmaps-fields-card:focus-within {
   border-color: rgba(99, 102, 241, 0.28);
 }
 
-body[data-theme="dark"] .gmaps-field-row:hover { background: rgba(255, 255, 255, 0.025); }
-body[data-theme="dark"] .gmaps-field-divider { background: rgba(255, 255, 255, 0.06); }
+body[data-theme="dark"] .gmaps-field-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+
+body[data-theme="dark"] .gmaps-field-divider {
+  background: rgba(255, 255, 255, 0.06);
+}
 
 body[data-theme="dark"] .gmaps-field-icon--search,
 body[data-theme="dark"] .gmaps-field-icon--pin {
@@ -1596,23 +1631,23 @@ body[data-theme="dark"] .gmaps-autocomplete-item.active {
   font-weight: 600;
   letter-spacing: -0.1px;
   color: #ffffff;
-  background: linear-gradient(180deg, #ea4335 0%, #d93025 100%);
-  border: 1px solid rgba(198, 40, 40, 0.35);
+  background: linear-gradient(180deg, #de4241 0%, #c53836 100%);
+  border: 1px solid rgba(197, 56, 54, 0.35);
   border-radius: var(--radius);
   cursor: pointer;
   gap: 8px;
   position: relative;
   box-shadow:
-    0 2px 6px rgba(217, 48, 37, 0.25),
+    0 2px 6px rgba(222, 66, 65, 0.22),
     0 1px 2px rgba(0, 0, 0, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.2);
   transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .btn-gmaps-cta:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ef5350 0%, #e53935 100%);
+  background: linear-gradient(180deg, #e65554 0%, #de4241 100%);
   box-shadow:
-    0 4px 14px rgba(217, 48, 37, 0.35),
+    0 4px 14px rgba(222, 66, 65, 0.32),
     0 2px 4px rgba(0, 0, 0, 0.08),
     inset 0 1px 0 rgba(255, 255, 255, 0.25);
   transform: translateY(-1px);
@@ -1621,12 +1656,12 @@ body[data-theme="dark"] .gmaps-autocomplete-item.active {
 .btn-gmaps-cta:active:not(:disabled) {
   transform: translateY(0) scale(0.985);
   box-shadow:
-    0 1px 4px rgba(217, 48, 37, 0.25),
+    0 1px 4px rgba(222, 66, 65, 0.2),
     inset 0 1px 2px rgba(0, 0, 0, 0.15);
 }
 
 .btn-gmaps-cta:focus-visible {
-  outline: 2px solid #ea4335;
+  outline: 2px solid #de4241;
   outline-offset: 2px;
 }
 
@@ -1650,19 +1685,19 @@ body[data-theme="dark"] .gmaps-autocomplete-item.active {
 }
 
 body[data-theme="dark"] .btn-gmaps-cta {
-  background: linear-gradient(180deg, #ea4335 0%, #c62828 100%);
+  background: linear-gradient(180deg, #de4241 0%, #b33332 100%);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow:
     0 3px 10px rgba(0, 0, 0, 0.4),
-    0 1px 4px rgba(217, 48, 37, 0.3),
+    0 1px 4px rgba(222, 66, 65, 0.28),
     inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 body[data-theme="dark"] .btn-gmaps-cta:hover:not(:disabled) {
-  background: linear-gradient(180deg, #ef5350 0%, #d32f2f 100%);
+  background: linear-gradient(180deg, #e65554 0%, #c53836 100%);
   box-shadow:
     0 6px 16px rgba(0, 0, 0, 0.5),
-    0 2px 8px rgba(217, 48, 37, 0.4),
+    0 2px 8px rgba(222, 66, 65, 0.32),
     inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
@@ -1890,15 +1925,15 @@ body[data-theme="dark"] .btn-download:not(:disabled):hover {
 }
 
 body[data-theme="dark"] .btn-copy {
-  background: rgba(99, 102, 241, 0.12);
-  color: #818cf8;
-  border-color: rgba(99, 102, 241, 0.25);
+  background: rgba(178, 88, 90, 0.1);
+  color: #c87a7c;
+  border-color: rgba(178, 88, 90, 0.25);
 }
 
 body[data-theme="dark"] .btn-copy:not(:disabled):hover {
-  background: #6366f1;
+  background: #b2585a;
   color: #ffffff;
-  border-color: #6366f1;
+  border-color: #b2585a;
   box-shadow: none;
 }
 
@@ -2073,31 +2108,65 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 
 /* Logo entrance animation on popup open */
 @keyframes logo-entrance {
-  0% { opacity: 0; transform: scale(0.5) rotate(-10deg); filter: drop-shadow(0 0 0 transparent); }
-  60% { opacity: 1; transform: scale(1.12) rotate(2deg); filter: drop-shadow(0 0 10px rgba(99, 102, 241, 0.4)); }
-  80% { transform: scale(0.96) rotate(-1deg); filter: drop-shadow(0 0 4px rgba(99, 102, 241, 0.2)); }
-  100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 0 transparent); }
+  0% {
+    opacity: 0;
+    transform: scale(0.5) rotate(-10deg);
+    filter: drop-shadow(0 0 0 transparent);
+  }
+
+  60% {
+    opacity: 1;
+    transform: scale(1.12) rotate(2deg);
+    filter: drop-shadow(0 0 10px rgba(99, 102, 241, 0.4));
+  }
+
+  80% {
+    transform: scale(0.96) rotate(-1deg);
+    filter: drop-shadow(0 0 4px rgba(99, 102, 241, 0.2));
+  }
+
+  100% {
+    transform: scale(1) rotate(0deg);
+    filter: drop-shadow(0 0 0 transparent);
+  }
 }
 
 @keyframes title-slide-in {
-  from { opacity: 0; transform: translateX(-8px); }
-  to { opacity: 1; transform: translateX(0); }
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
-.brand-icon { animation: logo-entrance 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-.brand-text { animation: title-slide-in 0.4s ease 0.15s both; }
+.brand-icon {
+  animation: logo-entrance 0.6s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.brand-text {
+  animation: title-slide-in 0.4s ease 0.15s both;
+}
 
 /* ── Skeleton Shimmer Loading ──────────────────────── */
 @keyframes shimmer {
-  0% { background-position: -200px 0; }
-  100% { background-position: 200px 0; }
+  0% {
+    background-position: -200px 0;
+  }
+
+  100% {
+    background-position: 200px 0;
+  }
 }
 
 .skeleton {
   background: linear-gradient(90deg,
-    var(--border) 25%,
-    rgba(255, 255, 255, 0.5) 50%,
-    var(--border) 75%);
+      var(--border) 25%,
+      rgba(255, 255, 255, 0.5) 50%,
+      var(--border) 75%);
   background-size: 400px 100%;
   animation: shimmer 1.5s ease-in-out infinite;
   border-radius: var(--radius-sm);
@@ -2105,9 +2174,9 @@ body[data-theme="dark"] ::-webkit-scrollbar-thumb:hover {
 
 body[data-theme="dark"] .skeleton {
   background: linear-gradient(90deg,
-    rgba(255, 255, 255, 0.04) 25%,
-    rgba(255, 255, 255, 0.1) 50%,
-    rgba(255, 255, 255, 0.04) 75%);
+      rgba(255, 255, 255, 0.04) 25%,
+      rgba(255, 255, 255, 0.1) 50%,
+      rgba(255, 255, 255, 0.04) 75%);
   background-size: 400px 100%;
 }
 
@@ -2123,8 +2192,14 @@ body[data-theme="dark"] .skeleton {
   width: 100%;
 }
 
-.skeleton-line-sm { width: 60%; }
-.skeleton-line-xs { width: 40%; height: 10px; }
+.skeleton-line-sm {
+  width: 60%;
+}
+
+.skeleton-line-xs {
+  width: 40%;
+  height: 10px;
+}
 
 .skeleton-btn {
   height: 42px;
