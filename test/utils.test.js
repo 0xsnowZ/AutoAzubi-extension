@@ -172,3 +172,27 @@ test("Utils - BaseScraper.initMessageListener getData and getInitialInfo preserv
   assert.equal(scraper.scrapedData.length, 3);
 });
 
+test("Utils - BaseScraper.start records activeTabId and stop clears activeTabId", async () => {
+  const scraper = new utils.BaseScraper({ portalSource: "TestPortal" });
+  let savedStorage = {};
+  global.chrome.storage.local.get = (keys, cb) => cb(savedStorage);
+  global.chrome.storage.local.set = (obj, cb) => {
+    savedStorage = { ...savedStorage, ...obj };
+    if (cb) cb();
+  };
+
+  scraper.scrape = async () => {};
+
+  // Start with tabId 101
+  await scraper.start(25, false, 101);
+  assert.equal(scraper.tabId, 101);
+  assert.equal(savedStorage.isScraping, true);
+  assert.equal(savedStorage.activeTabId, 101);
+  assert.equal(savedStorage.activePortal, "TestPortal");
+
+  // Stop clears activeTabId and isScraping
+  scraper.stop();
+  assert.equal(savedStorage.isScraping, false);
+  assert.equal(savedStorage.activeTabId, null);
+});
+

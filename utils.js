@@ -1220,6 +1220,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     this.targetLimit = 50;
     this.processedHits = 0;
     this.session = null;
+    this.tabId = options.tabId || null;
 
     this.finishedSound = typeof Audio !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL
       ? new Audio(chrome.runtime.getURL("finished.mp3"))
@@ -1290,7 +1291,10 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
   /**
    * Start or restart scraping.
    */
-  async start(limit = 50, reset = false) {
+  async start(limit = 50, reset = false, tabId = null) {
+    if (tabId !== null && tabId !== undefined) {
+      this.tabId = tabId;
+    }
     if (this._isScrapingLoopActive) {
       this.targetLimit = limit || 50;
       this.isPaused = false;
@@ -1305,6 +1309,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     await StorageHelper.setMultiple({
       isScraping: true,
       isPaused: false,
+      activeTabId: this.tabId,
       scrapeStartTime: this.startTime,
       activePortal: this.portalSource,
     });
@@ -1373,8 +1378,8 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     if (notice) notice.remove();
     this.clearSession();
     StorageHelper.set("scrapedData", this.scrapedData);
-    StorageHelper.setMultiple({ isScraping: false, isPaused: false });
-    safeSendMessage({ action: "stopped" });
+    StorageHelper.setMultiple({ isScraping: false, isPaused: false, activeTabId: null });
+    safeSendMessage({ action: "stopped", tabId: this.tabId, portal: this.portalSource });
   }
 
   /**
@@ -1390,7 +1395,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
     if (notice) notice.remove();
     this.clearSession();
-    StorageHelper.setMultiple({ scrapedData: [], isScraping: false, isPaused: false });
+    StorageHelper.setMultiple({ scrapedData: [], isScraping: false, isPaused: false, activeTabId: null });
   }
 
   /**
@@ -1474,6 +1479,8 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     }
     safeSendMessage({
       action: "progress",
+      tabId: this.tabId,
+      portal: this.portalSource,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
       currentTitle: lead.company ? `✓ ${lead.company}` : "Lead found",
@@ -1554,6 +1561,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
       scrapedData: this.scrapedData,
       isScraping: false,
       isPaused: false,
+      activeTabId: null,
       lastDisplayCount: this.portalCount,
       finalElapsed: minSec,
       finalSpeed: speedStr,
@@ -1571,6 +1579,8 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     const autoExported = await Promise.resolve(triggerAutoExport(this.scrapedData, this.settings));
     safeSendMessage({
       action: "finished",
+      tabId: this.tabId,
+      portal: this.portalSource,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
       totalChecked: this.processedHits || this.portalCount,
@@ -1666,7 +1676,8 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
           start: (request, sendResponse) => {
             const limit = request.limit || this.targetLimit || 50;
             const reset = Boolean(request.reset);
-            this.start(limit, reset);
+            if (request.tabId) this.tabId = request.tabId;
+            this.start(limit, reset, request.tabId);
             sendResponse({ status: "started" });
           },
           reset: (request, sendResponse) => {

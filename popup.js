@@ -470,10 +470,23 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         if (result.isScraping) {
+          const isDifferentTab = result.activeTabId && tab && tab.id && result.activeTabId !== tab.id;
           const currentPortal = activePortalLabel || detectActivePortal(tab ? tab.url : "");
           const isSamePortal = !result.activePortal || !currentPortal || result.activePortal === currentPortal;
 
-          if (isSamePortal) {
+          if (isDifferentTab) {
+            // Check if the other tab is still open
+            chrome.tabs.get(result.activeTabId, (otherTab) => {
+              if (chrome.runtime.lastError || !otherTab) {
+                // Tab closed without cleanup -> release stale lock
+                chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
+                updateUI(result.scrapedData && result.scrapedData.length > 0 ? "finished" : "idle");
+              } else {
+                showConflictBanner(result.activeTabId, result.activePortal);
+                updateUI("idle");
+              }
+            });
+          } else if (isSamePortal) {
             sendMessageToTab({ action: "getInitialInfo" }, (response) => {
               if (response && (response.isScraping || response.isPaused)) {
                 // Content script is alive — show real state and accurate live count
@@ -490,7 +503,7 @@ document.addEventListener("DOMContentLoaded", async () => {
             });
           } else {
             // Another portal is currently scraping in a background tab
-            showResumeBanner(result.scrapedData ? result.scrapedData.length : 0, result.activePortal);
+            showConflictBanner(result.activeTabId, result.activePortal);
             updateUI("idle");
           }
         } else if (result.scrapedData && result.scrapedData.length > 0) {
@@ -547,7 +560,83 @@ document.addEventListener("DOMContentLoaded", async () => {
       banner.remove();
       // Only clear scraping state if we are on the same portal or no active portal is specified
       if (!portalName || portalName === activePortalLabel) {
-        chrome.storage.local.set({ isScraping: false, isPaused: false });
+        chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
+      }
+    });
+  }
+
+  function showConflictBanner(otherTabId, portalName = "") {
+    const existing = document.getElementById("conflict-banner");
+    if (existing) existing.remove();
+
+    const banner = document.createElement("div");
+    banner.id = "conflict-banner";
+    banner.className = "resume-banner conflict-banner";
+    const portal = portalName || (i18n[currentLang] && i18n[currentLang]["unknownPortal"]) || "another tab";
+    const descText = (i18n[currentLang]["conflictBannerDesc"] || "Extraction is active on {portal}. Switch to that tab or stop it to begin here.").replace("{portal}", portal);
+
+    banner.innerHTML = `
+      <div class="resume-banner-icon">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+          <line x1="12" y1="9" x2="12" y2="13"></line>
+          <line x1="12" y1="17" x2="12.01" y2="17"></line>
+        </svg>
+      </div>
+      <div class="resume-banner-text">
+        <strong>${i18n[currentLang]["conflictBannerTitle"] || "Extraction in Progress"}</strong>
+        <span>${descText}</span>
+        <div class="conflict-banner-actions">
+          <button type="button" class="conflict-btn-switch" id="conflict-switch-btn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
+            ${i18n[currentLang]["conflictSwitchBtn"] || "Switch to Tab"}
+          </button>
+          <button type="button" class="conflict-btn-stop" id="conflict-stop-btn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>
+            ${i18n[currentLang]["conflictStopBtn"] || "Stop Session"}
+          </button>
+        </div>
+      </div>
+      <button class="resume-banner-dismiss" id="conflict-banner-dismiss" title="Dismiss">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    `;
+
+    const controls = document.querySelector(".controls");
+    if (controls) {
+      controls.parentNode.insertBefore(banner, controls);
+    }
+
+    document.getElementById("conflict-banner-dismiss")?.addEventListener("click", () => {
+      banner.remove();
+    });
+
+    document.getElementById("conflict-switch-btn")?.addEventListener("click", () => {
+      if (otherTabId && typeof chrome !== "undefined" && chrome.tabs) {
+        chrome.tabs.update(otherTabId, { active: true }, () => {
+          window.close();
+        });
+      }
+    });
+
+    document.getElementById("conflict-stop-btn")?.addEventListener("click", () => {
+      const finishStop = () => {
+        chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null }, () => {
+          banner.remove();
+          updateUI("idle");
+          showToast(toastContainer, i18n[currentLang]["toastFinished"] || "Session stopped", "success");
+        });
+      };
+
+      if (otherTabId && typeof chrome !== "undefined" && chrome.tabs) {
+        chrome.tabs.sendMessage(otherTabId, { action: "stop" }, () => {
+          finishStop();
+        });
+      } else {
+        finishStop();
       }
     });
   }
@@ -967,8 +1056,34 @@ document.addEventListener("DOMContentLoaded", async () => {
       return;
     }
 
+    // Option 1 Guard: Verify if another tab is already scraping
+    const lockState = await new Promise((resolve) => {
+      chrome.storage.local.get(["isScraping", "activeTabId", "activePortal"], resolve);
+    });
+
+    if (lockState && lockState.isScraping && lockState.activeTabId && lockState.activeTabId !== currTab.id) {
+      let isOtherAlive = false;
+      try {
+        const other = await chrome.tabs.get(lockState.activeTabId);
+        if (other) isOtherAlive = true;
+      } catch {
+        isOtherAlive = false;
+      }
+
+      if (isOtherAlive) {
+        showConflictBanner(lockState.activeTabId, lockState.activePortal);
+        showToast(toastContainer, i18n[currentLang]["conflictBannerTitle"], "warning");
+        return;
+      } else {
+        // Tab was closed, clear stale lock
+        await new Promise((resolve) => {
+          chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null }, resolve);
+        });
+      }
+    }
+
     sendMessageToTab(
-      { action: "start", limit, settings: getSettings() },
+      { action: "start", limit, tabId: currTab.id, settings: getSettings() },
       (response) => {
         if (response && response.status === "started") {
           updateUI("running");
@@ -1183,6 +1298,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   chrome.runtime.onMessage.addListener((request) => {
+    // Option 1 Guard: ignore progress/finished events from background scraping tabs
+    if (request.tabId && tab && tab.id && request.tabId !== tab.id) {
+      return;
+    }
     if (request.action === "progress") {
       if (request.status === "waiting_captcha") {
         updateUI("paused");

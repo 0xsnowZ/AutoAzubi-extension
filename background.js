@@ -193,6 +193,23 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
   });
 }
 
+// Clean up active scraping lock if the active scraping tab is closed
+if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    if (chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(["activeTabId", "isScraping"], (res) => {
+        if (res && res.isScraping && res.activeTabId === tabId) {
+          console.log(`[AutoAzubi] Active scraping tab ${tabId} closed. Clearing session lock.`);
+          chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
+          if (chrome.action && chrome.action.setBadgeText) {
+            chrome.action.setBadgeText({ text: "" });
+          }
+        }
+      });
+    }
+  });
+}
+
 
 
 // Expose for Node unit testing

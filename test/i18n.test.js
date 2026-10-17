@@ -9,7 +9,7 @@ test("i18n - all 4 locales are present", () => {
 
 test("i18n - 100% key parity across all locales", () => {
   const baseKeys = Object.keys(i18n.en).sort();
-  assert.equal(baseKeys.length, 104, "Expected 104 keys in English dictionary");
+  assert.equal(baseKeys.length, 108, "Expected 108 keys in English dictionary");
 
   for (const lang of ["de", "fr", "ar"]) {
     const langKeys = Object.keys(i18n[lang]).sort();
