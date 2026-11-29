@@ -8,7 +8,7 @@
     "build": "node scripts/build.mjs",
     "watch": "node scripts/build.mjs --watch",
     "test": "node --test test/*.test.js",
-    "package": "rm -f dist/autoazubi-extension.zip && npm run build && zip -r dist/autoazubi-extension.zip manifest.json popup.html welcome.html styles.css fonts.css fonts/ icons/ captcha.mp3 finished.mp3 xlsx.mini.min.js dist/*.js"
+    "package": "rm -f dist/autoazubi-extension.zip && npm run build && zip -r dist/autoazubi-extension.zip manifest.json _locales/ popup.html welcome.html styles.css fonts.css fonts/ icons/ captcha.mp3 finished.mp3 xlsx.mini.min.js dist/*.js"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

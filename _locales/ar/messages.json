@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "AutoAzubi Extractor",
+    "description": "اسم الإضافة"
+  },
+  "extDesc": {
+    "message": "استخرج عناوين البريد وجهات اتصال الشركات من بوابات التدريب الألمانية وخرائط جوجل وDasÖrtliche مباشرةً إلى Excel.",
+    "description": "وصف الإضافة"
+  }
+}
+

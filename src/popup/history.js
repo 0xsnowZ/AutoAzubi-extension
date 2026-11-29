@@ -7,8 +7,8 @@ export const PopupHistory = {
     "Ausbildung.de": "#3b82f6",
     "Aubi-Plus.de": "#10b981",
     "Azubi.de": "#f59e0b",
-    "Google Maps": "#ec4899",
-    DasÖrtliche: "#ec4899",
+    "Google Maps": "#06b6d4",
+    DasÖrtliche: "#06b6d4",
     Unknown: "#8b5cf6",
   },
 

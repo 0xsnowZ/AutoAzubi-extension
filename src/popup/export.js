@@ -169,7 +169,7 @@ export function downloadExcel(data) {
   });
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Leads");
+  XLSX.utils.book_append_sheet(wb, ws, "AutoAzubi Leads");
 
   XLSX.writeFile(wb, `autoazubi_leads_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }

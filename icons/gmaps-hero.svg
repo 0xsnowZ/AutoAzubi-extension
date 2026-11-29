@@ -1,38 +1,38 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 120" width="400" height="120" fill="none">
   <defs>
-    <!-- Background Gradient -->
+    <!-- Background Gradient (aligned with AutoAzubi Obsidian #131216) -->
     <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b0a14" />
-      <stop offset="50%" stop-color="#141226" />
-      <stop offset="100%" stop-color="#0e0d1a" />
+      <stop offset="0%" stop-color="#131216" />
+      <stop offset="52%" stop-color="#181829" />
+      <stop offset="100%" stop-color="#101a26" />
     </linearGradient>
 
-    <!-- Ambient Center Glow -->
+    <!-- Ambient Center Glow (Indigo + Cyan-Teal) -->
     <radialGradient id="ambientGlow" cx="50%" cy="42%" r="55%">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.32" />
-      <stop offset="45%" stop-color="#ec4899" stop-opacity="0.14" />
-      <stop offset="100%" stop-color="#0b0a14" stop-opacity="0" />
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.34" />
+      <stop offset="48%" stop-color="#06b6d4" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#131216" stop-opacity="0" />
     </radialGradient>
 
     <!-- Road Arterial Gradients -->
     <linearGradient id="primaryRoad" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.2" />
-      <stop offset="35%" stop-color="#818cf8" stop-opacity="0.65" />
-      <stop offset="65%" stop-color="#ec4899" stop-opacity="0.55" />
-      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.2" />
+      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.22" />
+      <stop offset="35%" stop-color="#818cf8" stop-opacity="0.7" />
+      <stop offset="68%" stop-color="#06b6d4" stop-opacity="0.68" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.24" />
     </linearGradient>
 
     <linearGradient id="secondaryRoad" x1="0%" y1="100%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.1" />
-      <stop offset="50%" stop-color="#818cf8" stop-opacity="0.4" />
-      <stop offset="100%" stop-color="#c084fc" stop-opacity="0.15" />
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.14" />
+      <stop offset="50%" stop-color="#6366f1" stop-opacity="0.4" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.2" />
     </linearGradient>
 
-    <!-- Pin Gradient -->
+    <!-- Pin Gradient (Warm Coral -> Indigo, matching canonical logo apex) -->
     <linearGradient id="pinGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ff5e62" />
-      <stop offset="50%" stop-color="#ec4899" />
-      <stop offset="100%" stop-color="#7c3aed" />
+      <stop offset="0%" stop-color="#ff9a62" />
+      <stop offset="50%" stop-color="#ff7e5f" />
+      <stop offset="100%" stop-color="#6366f1" />
     </linearGradient>
 
     <!-- Glow Filter -->
@@ -53,7 +53,7 @@
   <rect width="400" height="120" fill="url(#dotGrid)" opacity="0.85" />
 
   <!-- Urban City Blocks (Translucent geometric polygons) -->
-  <g fill="#6366f1" fill-opacity="0.05" stroke="#6366f1" stroke-opacity="0.12" stroke-width="0.75">
+  <g fill="#6366f1" fill-opacity="0.05" stroke="#38bdf8" stroke-opacity="0.12" stroke-width="0.75">
     <polygon points="20,15 75,18 70,48 18,44" />
     <polygon points="85,19 140,22 135,52 82,49" />
     <polygon points="15,55 68,59 62,95 12,90" />
@@ -83,9 +83,9 @@
 
   <!-- Radar / Discovery Pulse Rings Centered around Pin -->
   <g transform="translate(200, 44)">
-    <circle r="44" stroke="#6366f1" stroke-width="1" stroke-opacity="0.18" stroke-dasharray="4 4" fill="none" />
+    <circle r="44" stroke="#6366f1" stroke-width="1" stroke-opacity="0.2" stroke-dasharray="4 4" fill="none" />
     <circle r="28" stroke="#818cf8" stroke-width="1.2" stroke-opacity="0.35" fill="none" />
-    <circle r="16" stroke="#ec4899" stroke-width="1.5" stroke-opacity="0.5" fill="#ec4899" fill-opacity="0.08" />
+    <circle r="16" stroke="#06b6d4" stroke-width="1.5" stroke-opacity="0.55" fill="#06b6d4" fill-opacity="0.09" />
     <!-- Pin shadow ellipse on road -->
     <ellipse cx="0" cy="14" rx="7" ry="2.5" fill="#000" fill-opacity="0.5" />
   </g>

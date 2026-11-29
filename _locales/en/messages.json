@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "AutoAzubi Extractor",
+    "description": "Extension display name"
+  },
+  "extDesc": {
+    "message": "Extract verified company emails and contacts from German apprenticeship portals, Google Maps & DasÖrtliche directly to Excel.",
+    "description": "Extension description for Chrome Web Store (max 132 chars)"
+  }
+}
+

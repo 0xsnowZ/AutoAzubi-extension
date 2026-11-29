@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "AutoAzubi Extractor",
+    "description": "Nom de l'extension"
+  },
+  "extDesc": {
+    "message": "Extrayez e-mails et contacts depuis les portails d'apprentissage allemands, Google Maps & DasÖrtliche vers Excel.",
+    "description": "Description de l'extension"
+  }
+}
+

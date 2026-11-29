@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "AutoAzubi Extractor",
+    "description": "Anzeigename der Erweiterung"
+  },
+  "extDesc": {
+    "message": "Extrahiere verifizierte Firmen-E-Mails & Kontakte aus deutschen Ausbildungsportalen, Google Maps & DasÖrtliche direkt nach Excel.",
+    "description": "Beschreibung der Erweiterung"
+  }
+}
+

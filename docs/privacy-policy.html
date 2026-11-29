@@ -20,22 +20,35 @@
   <meta name="twitter:image" content="https://0xsnowz.github.io/AutoAzubi-extension/docs/assets/promo-small-440x280.jpg" />
 
   <link rel="icon" type="image/png" href="../icons/icon48.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../fonts.css" />
   <style>
     *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
     :root {
-      --bg: #0b0d11;
-      --surface: #13161d;
-      --surface-2: #1a1e28;
-      --border: #23283580;
-      --text: #e4e7ed;
-      --text-muted: #8a90a0;
+      --bg: #131216;
+      --surface: #1a191f;
+      --surface-2: #201f27;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #ededf0;
+      --text-muted: #9391a0;
       --accent: #6366f1;
-      --accent-glow: #6366f140;
+      --accent-glow: rgba(99, 102, 241, 0.16);
+      --badge-green-text: #34d399;
       --radius: 16px;
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #efede8;
+        --surface: #ffffff;
+        --surface-2: #f4f1ec;
+        --border: rgba(20, 20, 22, 0.1);
+        --text: #0d0d10;
+        --text-muted: #68655e;
+        --accent: #4f46e5;
+        --accent-glow: rgba(99, 102, 241, 0.12);
+        --badge-green-text: #3f5c22;
+      }
     }
 
     body {
@@ -61,6 +74,7 @@
     }
 
     .hero h1 {
+      font-family: 'Outfit', sans-serif;
       font-size: 2rem;
       font-weight: 700;
       letter-spacing: -0.5px;
@@ -95,6 +109,7 @@
     }
 
     section h2 {
+      font-family: 'Outfit', sans-serif;
       font-size: 1.25rem;
       font-weight: 600;
       margin-bottom: 16px;
@@ -178,8 +193,8 @@
     }
 
     .badge-green {
-      background: #10b98120;
-      color: #34d399;
+      background: rgba(92, 120, 56, 0.16);
+      color: var(--badge-green-text);
     }
 
     .badge-blue {
@@ -266,7 +281,7 @@
     <img class="hero-logo" src="../icons/icon128.png" alt="AutoAzubi logo" />
     <h1>Privacy Policy</h1>
     <p class="subtitle">AutoAzubi Extractor — Chrome Extension</p>
-    <span class="effective-date">Effective: October 15, 2026</span>
+    <span class="effective-date">Effective: November 29, 2026</span>
   </div>
 
   <div class="container">
@@ -276,8 +291,8 @@
       <h2><span class="num">1</span> Overview</h2>
       <p>
         AutoAzubi Extractor ("the Extension") is a browser extension that helps users extract
-        publicly available job listing data from German apprenticeship portals. This privacy
-        policy describes how the Extension handles data.
+        publicly available company contact and job listing data from German apprenticeship portals
+        and public business directories. This privacy policy describes how the Extension handles data.
       </p>
       <div class="card card-highlight">
         <h3>🔒 Key Principle</h3>
@@ -355,8 +370,8 @@
               <td>Inject the Excel export library on-demand when you trigger a file download</td>
             </tr>
             <tr>
-              <td>Host Permissions<br/>(5 portals)</td>
-              <td>Read job listing content from specific German apprenticeship portals only</td>
+              <td>Host Permissions<br/>(5 sources)</td>
+              <td>Read job and business listing content from supported German apprenticeship portals, Google Maps, and DasÖrtliche only</td>
             </tr>
             <tr>
               <td>Optional Host<br/>Permissions</td>
@@ -389,7 +404,7 @@
       <h2><span class="num">6</span> Network Requests</h2>
       <p>The Extension makes network requests only in these scenarios:</p>
       <ul>
-        <li><strong>Portal page fetching</strong> — Fetches HTML from the 5 supported job portals to extract
+        <li><strong>Portal page fetching</strong> — Fetches HTML from the 5 supported portals and public directories to extract
             listing data (same content visible in your browser)</li>
         <li><strong>Deep Email Lookup</strong> (opt-in only) — If enabled, fetches public Impressum/Kontakt
             pages from company websites to find email addresses</li>
@@ -418,7 +433,7 @@
       <p>You have full control over all Extension data:</p>
       <ul>
         <li><strong>View</strong> — All scraped data is visible in the Extension popup's preview table</li>
-        <li><strong>Export</strong> — Download your data as Excel (.xlsx) or CSV at any time</li>
+        <li><strong>Export</strong> — Download your data as formatted Excel (.xlsx) workbooks or copy emails at any time</li>
         <li><strong>Delete</strong> — Use the "Clear Data" button to permanently erase all scraped data</li>
         <li><strong>Revoke permissions</strong> — Disable Deep Email Lookup to revoke optional host permissions</li>
         <li><strong>Uninstall</strong> — Removing the Extension deletes all associated local data</li>

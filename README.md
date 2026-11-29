@@ -172,20 +172,21 @@
 
 ## 📄 Export Output
 
-Exported workbooks are named `autoazubi_leads_YYYY-MM-DD.xlsx` with the following schema:
+Exported workbooks are named `autoazubi_leads_YYYY-MM-DD.xlsx` (sheet: `AutoAzubi Leads`) with the following schema:
 
 | Column | Field | Source |
 | --- | --- | --- |
 | A | Company Name | All portals |
-| B | Email | All portals |
-| C | Street | All portals |
-| D | PLZ | All portals |
-| E | City | All portals |
-| F | Ansprechpartner | Arbeitsagentur only |
-| G | Website / Listing URL | DasÖrtliche, Ausbildung.de, Azubi.de |
-| H | Telephone | DasÖrtliche, Aubi-Plus.de |
-| I | Source Portal | All portals |
-| J | Extracted Date | All portals |
+| B | Job Title | Job portals & Maps queries |
+| C | Email | All portals |
+| D | Street | All portals |
+| E | PLZ | All portals |
+| F | City | All portals |
+| G | Ansprechpartner | Arbeitsagentur only |
+| H | Website / Listing URL | DasÖrtliche, Ausbildung.de, Azubi.de |
+| I | Telephone | DasÖrtliche, Aubi-Plus.de |
+| J | Source Portal | All portals |
+| K | Extracted Date | All portals |
 
 **Deduplication rules:**
 - Entries with email → deduplicated by email (case-insensitive)
@@ -215,12 +216,13 @@ The popup UI supports **English**, **German (Deutsch)**, **French (Français)**,
 ```
 autoAzubi/
 ├── manifest.json             # Chrome extension manifest (MV3) pointing to dist/*.js
+├── _locales/                 # Localized store name & description (en, de, fr, ar)
 ├── popup.html                # Popup UI layout (Jobs, Google Maps, History tabs)
 ├── styles.css                # Design system (dark/light themes, animations)
 ├── xlsx.mini.min.js          # Vendor SheetJS mini bundle for Excel workbook creation
 ├── captcha.mp3               # CAPTCHA detection alert sound
 ├── finished.mp3              # Scraping completion sound
-├── icons/                    # Extension icons (16/48/128 PNG) & hero SVG
+├── icons/                    # Extension icons (crisp 16/32px toolbar PNGs + logo-16.svg, original 48/128px PNGs) & hero SVG
 ├── scripts/
 │   └── build.mjs             # esbuild bundler compiling src/ into dist/
 ├── src/
@@ -264,5 +266,5 @@ AutoAzubi Extractor stores all data **locally on your device** using `chrome.sto
 ---
 
 <p align="center">
-  Built with ❤️ for the German apprenticeship market
+  Built with ❤️ for German apprenticeship recruiting &amp; local business lead outreach
 </p>

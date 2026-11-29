@@ -12,12 +12,38 @@
     :root {
       --accent: #6366f1;
       --accent-2: #4f46e5;
-      --bg: #0f0e17;
-      --surface: #1a1926;
-      --card: #201f2e;
-      --border: rgba(255,255,255,0.06);
-      --text: #f1f0f5;
-      --text-muted: #9896a6;
+      --accent-teal: #06b6d4;
+      --bg: #131216;
+      --surface: #1a191f;
+      --card: #201f27;
+      --border: rgba(255,255,255,0.07);
+      --text: #ededf0;
+      --text-muted: #9391a0;
+      --tag-bg: rgba(255, 255, 255, 0.05);
+      --tag-border: rgba(255, 255, 255, 0.1);
+      --tag-text: #d1d5db;
+      --badge-text: #a5b4fc;
+      --code-bg: rgba(99,102,241,0.12);
+      --code-text: #a5b4fc;
+      --heading-grad: linear-gradient(135deg, #e0e7ff, #818cf8);
+    }
+
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #efede8;
+        --surface: rgba(255, 255, 255, 0.72);
+        --card: #ffffff;
+        --border: rgba(20, 20, 22, 0.08);
+        --text: #0d0d10;
+        --text-muted: #68655e;
+        --tag-bg: rgba(255, 255, 255, 0.85);
+        --tag-border: rgba(20, 20, 22, 0.1);
+        --tag-text: #2a2a2d;
+        --badge-text: #4f46e5;
+        --code-bg: rgba(99, 102, 241, 0.1);
+        --code-text: #4f46e5;
+        --heading-grad: linear-gradient(135deg, #0d0d10 0%, #4f46e5 100%);
+      }
     }
 
     body {
@@ -54,7 +80,7 @@
       font-weight: 800;
       letter-spacing: -1px;
       margin-bottom: 8px;
-      background: linear-gradient(135deg, #a5b4fc, #6366f1);
+      background: var(--heading-grad);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       animation: fade-up 0.5s ease 0.2s both;
@@ -63,7 +89,7 @@
     .hero .subtitle {
       font-size: 16px;
       color: var(--text-muted);
-      max-width: 440px;
+      max-width: 460px;
       margin: 0 auto;
       line-height: 1.6;
       animation: fade-up 0.5s ease 0.35s both;
@@ -77,9 +103,9 @@
       padding: 5px 14px;
       border-radius: 999px;
       background: rgba(99,102,241,0.1);
-      border: 1px solid rgba(99,102,241,0.2);
+      border: 1px solid rgba(99,102,241,0.22);
       font-size: 12px;
-      color: #a5b4fc;
+      color: var(--badge-text);
       font-weight: 600;
       animation: fade-up 0.5s ease 0.5s both;
     }
@@ -99,16 +125,16 @@
       gap: 5px;
       padding: 4px 12px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: var(--tag-bg);
+      border: 1px solid var(--tag-border);
       font-size: 11.5px;
-      color: #d1d5db;
+      color: var(--tag-text);
       font-weight: 500;
       letter-spacing: 0.2px;
     }
 
     .audience-tag svg {
-      color: #a5b4fc;
+      color: var(--badge-text);
     }
 
     @keyframes fade-up {
@@ -183,8 +209,8 @@
     }
 
     .step-content code {
-      background: rgba(99,102,241,0.12);
-      color: #a5b4fc;
+      background: var(--code-bg);
+      color: var(--code-text);
       padding: 2px 6px;
       border-radius: 4px;
       font-size: 12px;
@@ -290,7 +316,7 @@
     }
 
     .footer a {
-      color: #a5b4fc;
+      color: var(--badge-text);
       text-decoration: none;
     }
 
@@ -302,10 +328,10 @@
   <!-- Hero -->
   <section class="hero">
     <img src="icons/icon128.png" alt="AutoAzubi Logo" class="hero-logo" />
-    <h1>Welcome to AutoAzubi</h1>
+    <h1>AutoAzubi Extractor</h1>
     <p class="subtitle">
-      Automated lead extraction for German apprenticeship portals &amp; business directories.
-      Built for recruiters, career advisors, and outreach teams.
+      Automated contact extraction for German apprenticeship portals &amp; local business directories.
+      Built for recruiters, counselors, job seekers, and outreach teams.
     </p>
     <div class="audience-strip">
       <span class="audience-tag">
@@ -340,18 +366,18 @@
     <div class="step">
       <div class="step-num">1</div>
       <div class="step-content">
-        <h3>Open a Portal</h3>
-        <p>Click the AutoAzubi icon in your toolbar, then click any portal button
-          (Arbeitsagentur, Ausbildung.de, Aubi-Plus, or Azubi.de) to navigate to a job search page.</p>
+        <h3>Choose Job Portals or Maps Search</h3>
+        <p>Click the AutoAzubi icon in your toolbar. Open any apprenticeship portal
+          (Arbeitsagentur, Ausbildung.de, Aubi-Plus, or Azubi.de) or switch to the <strong>Google Maps</strong> tab for local business leads.</p>
       </div>
     </div>
 
     <div class="step">
       <div class="step-num">2</div>
       <div class="step-content">
-        <h3>Search for Ausbildung Listings</h3>
-        <p>On the portal, search for the apprenticeships you're interested in. Use filters like
-          location, industry, or start date to narrow results.</p>
+        <h3>Filter Listings or Queue Cities</h3>
+        <p>On a job portal, filter by role, location, or start date. In the Maps tab, enter an
+          industry and one or more cities to build a multi-city batch queue.</p>
       </div>
     </div>
 
