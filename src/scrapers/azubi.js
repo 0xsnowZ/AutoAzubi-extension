@@ -21,7 +21,9 @@ export class AzubiScraper extends BaseScraper {
     this.page = 1;
     this.processedLinks = new Set();
     this.emptyPageCount = 0;
+    this.dryPageCount = 0;
     this.MAX_EMPTY_PAGES = 10;
+    this.MAX_DRY_PAGES = 20;
     this.BATCH_SIZE = 3;
   }
 
@@ -100,6 +102,7 @@ export class AzubiScraper extends BaseScraper {
     await sleep(500);
     await this.saveSession({}, false);
 
+    let consecutiveFetchErrors = 0;
     while (this.canContinue()) {
       if (!(await this.waitIfPaused())) return;
 
@@ -111,15 +114,24 @@ export class AzubiScraper extends BaseScraper {
         console.log(`[Azubi] Fetching page ${this.page}: ${pageUrl}`);
         try {
           const res = await fetchWithRetry(pageUrl, { credentials: "include" });
-          if (!res.ok) {
-            console.warn("[Azubi] Page fetch failed:", res.status);
-            break;
+          if (!res || !res.ok) {
+            console.warn("[Azubi] Page fetch failed:", res?.status);
+            consecutiveFetchErrors++;
+            if (consecutiveFetchErrors >= 2) break;
+            this.page++;
+            await this.saveSession({}, false);
+            continue;
           }
           const html = await res.text();
           pageDoc = parseHtml(html);
+          consecutiveFetchErrors = 0;
         } catch (err) {
           console.error("[Azubi] Error fetching page:", err);
-          break;
+          consecutiveFetchErrors++;
+          if (consecutiveFetchErrors >= 2) break;
+          this.page++;
+          await this.saveSession({}, false);
+          continue;
         }
       }
 
@@ -140,6 +152,7 @@ export class AzubiScraper extends BaseScraper {
       }
 
       this.emptyPageCount = 0;
+      const countBefore = this.scrapedData.length;
 
       const batchResult = await this.processBatch(jobLinks, {
         batchSize: this.BATCH_SIZE,
@@ -213,6 +226,16 @@ export class AzubiScraper extends BaseScraper {
         },
       });
       if (batchResult.pausedOut) return;
+
+      if (this.scrapedData.length === countBefore) {
+        this.dryPageCount++;
+        if (this.dryPageCount >= this.MAX_DRY_PAGES) {
+          console.log(`[Azubi] Stopping after ${this.MAX_DRY_PAGES} consecutive dry pages.`);
+          break;
+        }
+      } else {
+        this.dryPageCount = 0;
+      }
 
       if (this.canContinue()) {
         this.page++;

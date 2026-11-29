@@ -244,10 +244,17 @@ export class ArbeitsagenturScraper extends BaseScraper {
 
       const isStreetLine = (line) => {
         if (!line) return false;
+        if (/^\s*postfach\b/i.test(line)) return true;
         const hasStreetWord =
-          /(?:str|stra|straße|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer)/i.test(line);
+          /(?:str|stra|straße|strasse|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer|steig|stiege|bogen|wall|tor|park|campus|zeile|graben|promenade|kai|feld)/i.test(
+            line
+          );
+        const hasPrepStreet =
+          /^(?:am|im|an\s+der|auf\s+dem|auf\s+der|in\s+der|vor\s+dem|zu\s+der|zum|zur|unter\s+den|bei\s+der)\s+\S+/i.test(
+            line
+          );
         const hasHouseNumber = /(?:^\d|\s\d|\d\s*$)/.test(line);
-        return hasStreetWord && hasHouseNumber;
+        return (hasStreetWord || hasPrepStreet) && hasHouseNumber;
       };
 
       if (isStreetLine(lines[0])) {
@@ -270,10 +277,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
       const employerHeader =
         document.querySelector("#agdarstellung-arbeitgeber") ||
         document.querySelector(".arbeitgeber-name") ||
-        document.querySelector("#detail-kopfbereich-titel") ||
         document.querySelector('[id*="detail-kopfbereich"] h2') ||
-        document.querySelector('[id*="detail"] [class*="titel"]') ||
-        document.querySelector('[class*="detail"] h2') ||
         document.querySelector(".ergebnis-details h2");
       if (employerHeader) {
         const text = employerHeader.textContent.trim();
@@ -366,8 +370,11 @@ export class ArbeitsagenturScraper extends BaseScraper {
     if (viewTab) {
       console.log("[Arbeitsagentur] Switching to list view...");
       viewTab.click();
-      await sleep(800);
+      await waitForElement('[id^="ergebnisliste-item-"]', 3000);
+      await sleep(300);
     }
+
+    let consecutiveNoGrowthLoads = 0;
 
     while (this.canContinue()) {
       if (!(await this.waitIfPaused())) return;
@@ -443,7 +450,11 @@ export class ArbeitsagenturScraper extends BaseScraper {
       if (!this.canContinue()) break;
 
       const loadMoreBtn = document.getElementById("ergebnisliste-ladeweitere-button");
-      if (loadMoreBtn && this.canContinue()) {
+      const canClickLoadMore =
+        loadMoreBtn &&
+        !loadMoreBtn.disabled &&
+        loadMoreBtn.getAttribute("aria-disabled") !== "true";
+      if (canClickLoadMore && this.canContinue()) {
         const prevCount = cards.length;
         if (this.currentCardIndex <= prevCount) {
           this.currentCardIndex = prevCount;
@@ -451,12 +462,21 @@ export class ArbeitsagenturScraper extends BaseScraper {
 
         console.log(`[Arbeitsagentur] Loading more results... (currentCardIndex: ${this.currentCardIndex})`);
         loadMoreBtn.click();
-        await waitForElement(() => {
+        const newCard = await waitForElement(() => {
           const newCards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
           return newCards.length > prevCount ? newCards[prevCount] : null;
         }, 5000);
+        if (newCard) {
+          consecutiveNoGrowthLoads = 0;
+        } else {
+          consecutiveNoGrowthLoads++;
+          if (consecutiveNoGrowthLoads >= 2) {
+            console.log("[Arbeitsagentur] Load more did not add results after 2 attempts. Stopping.");
+            break;
+          }
+        }
         await sleep(300);
-      } else if (!loadMoreBtn) {
+      } else {
         console.log("[Arbeitsagentur] No more results available.");
         break;
       }

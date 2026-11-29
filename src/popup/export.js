@@ -7,7 +7,7 @@ export function _decodeEntities(str) {
 
 export function _splitAddress(raw) {
   const addr = (raw || "").trim();
-  const threePartMatch = addr.match(/^(.+?),\s*(\d{5}),\s*(.+)$/);
+  const threePartMatch = addr.match(/^(.+?),\s*(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5}),\s*([^\d,].+)$/i);
   if (threePartMatch) {
     return {
       street: threePartMatch[1].trim(),
@@ -15,11 +15,11 @@ export function _splitAddress(raw) {
       city: threePartMatch[3].trim(),
     };
   }
-  const match = addr.match(/^(.+?),\s*(\d{5})\s+(.+)$/);
+  const match = addr.match(/^(.+?),\s*(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5})\s+([^\d,].+)$/i);
   if (match) {
     return { street: match[1].trim(), plz: match[2], city: match[3].trim() };
   }
-  const noComma = addr.match(/^(.+?)\s+(\d{5})\s+(.+)$/);
+  const noComma = addr.match(/^(.+?)\s+(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5})\s+([^\d,].+)$/i);
   if (noComma) {
     return {
       street: noComma[1].trim(),
@@ -27,7 +27,7 @@ export function _splitAddress(raw) {
       city: noComma[3].trim(),
     };
   }
-  const plzOnly = addr.match(/^(\d{5})\s+(.+)$/);
+  const plzOnly = addr.match(/^(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5})\s+([^\d,].+)$/i);
   if (plzOnly) {
     return { street: "", plz: plzOnly[1], city: plzOnly[2].trim() };
   }

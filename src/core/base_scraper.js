@@ -428,7 +428,10 @@ export class BaseScraper {
       }
       if (changes.scrapedData && Array.isArray(changes.scrapedData.newValue)) {
         const nextList = changes.scrapedData.newValue;
-        if (!this._isScrapingLoopActive && nextList.length !== this.scrapedData.length) {
+        const canSync =
+          (!this._isScrapingLoopActive || (this.isPaused && nextList.length === 0)) &&
+          nextList.length !== this.scrapedData.length;
+        if (canSync) {
           this.scrapedData = nextList;
           this._seenEmails = new Set(
             nextList.filter((d) => d && d.email).map((d) => String(d.email).trim().toLowerCase())
@@ -503,9 +506,9 @@ export class BaseScraper {
 
     const durationMs = this.startTime ? Date.now() - this.startTime : 0;
     const elapsedSec = Math.floor(durationMs / 1000);
-    const elapsedMin = elapsedSec / 60;
+    const elapsedMin = durationMs / 60000;
     const minSec = `${Math.floor(elapsedSec / 60)}:${(elapsedSec % 60).toString().padStart(2, "0")}`;
-    const speedStr = elapsedMin > 0.1 ? (this.portalCount / elapsedMin).toFixed(1) + "/min" : "—";
+    const speedStr = durationMs >= 2000 && elapsedMin > 0 ? (this.portalCount / elapsedMin).toFixed(1) + "/min" : "—";
 
     await StorageHelper.setMultiple({
       scrapedData: this.scrapedData,

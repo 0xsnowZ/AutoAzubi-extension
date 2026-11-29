@@ -218,10 +218,13 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
   if (!doc) return "";
 
   const IGNORED_DOMAINS = [
-    "facebook.com", "instagram.com", "linkedin.com", "xing.com",
-    "twitter.com", "x.com", "youtube.com", "tiktok.com", "pinterest.com",
-    "google.com", "google.de", "apple.com", "kununu.com",
+    "facebook.com", "instagram.com", "linkedin.com", "xing.com", "xing.de",
+    "twitter.com", "x.com", "youtube.com", "tiktok.com", "pinterest.com", "vimeo.com",
+    "google.com", "google.de", "apple.com", "kununu.com", "glassdoor.de", "glassdoor.com",
     "play.google.com", "apps.apple.com", "whatsapp.com", "t.me",
+    "bit.ly", "lnkd.in", "t.co",
+    "cookiebot.com", "usercentrics.eu", "consentmanager.net", "onetrust.com",
+    "trustpilot.com", "provenexpert.com", "fonts.googleapis.com", "w3.org", "schema.org", "creativecommons.org",
     "arbeitsagentur.de", "ausbildung.de", "aubi-plus.de", "azubi.de",
     "dasoertliche.de", "stepstone.de", "indeed.com", "stellenanzeigen.de",
   ];
@@ -253,10 +256,21 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
     try {
       const normalized = normalizeCandidateUrl(urlStr);
       const parsed = new URL(normalized);
-      ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "ref", "fbclid"].forEach((p) =>
-        parsed.searchParams.delete(p)
-      );
-      return parsed.origin + (parsed.pathname === "/" ? "" : parsed.pathname);
+      [
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "ref",
+        "fbclid",
+        "gclid",
+        "yclid",
+        "mc_cid",
+        "mc_eid",
+      ].forEach((p) => parsed.searchParams.delete(p));
+      const search = parsed.search || "";
+      return parsed.origin + (parsed.pathname === "/" && !search ? "" : parsed.pathname + search);
     } catch {
       return urlStr;
     }

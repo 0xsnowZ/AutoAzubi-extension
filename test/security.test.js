@@ -58,7 +58,14 @@ test("Security - isForbiddenHost blocks loopback, private IPs and non-standard h
   assert.equal(isForbiddenHost("100.128.0.1"), false);
   assert.equal(isForbiddenHost("224.0.0.1"), true);
   assert.equal(isForbiddenHost("ff02::1"), true);
+  assert.equal(isForbiddenHost("fc00::1"), true);
   assert.equal(isForbiddenHost("0x7f000001"), true);
+
+  // Real public DNS hostnames starting with fc/fd/fe8-feb/ff must NOT be confused with IPv6 prefixes
+  assert.equal(isForbiddenHost("fc-bayern.de"), false);
+  assert.equal(isForbiddenHost("fd-systeme.de"), false);
+  assert.equal(isForbiddenHost("fe8-portal.de"), false);
+  assert.equal(isForbiddenHost("ff-technik.de"), false);
 });
 
 test("Security - isUrlAllowed and validateExternalCrawlUrl enforce protocols and hosts", () => {

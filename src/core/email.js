@@ -80,10 +80,17 @@ export function selectBestEmail(candidates) {
 function normalizeAndFilterCandidate(rawCandidate, currentHost = "") {
   if (!rawCandidate) return "";
   let email = rawCandidate.trim();
-  if (/&#\d+;|&\w+;/.test(email)) {
+  if (/%[0-9a-f]{2}/i.test(email)) {
+    try {
+      email = decodeURIComponent(email);
+    } catch {
+      // Keep original if percent sequence is malformed
+    }
+  }
+  if (/&#x?[0-9a-f]+;|&\w+;/i.test(email)) {
     email = decodeHtmlEntities(email).trim();
   }
-  email = email.toLowerCase();
+  email = email.replace(/&commat;|&#64;|&#x40;/gi, "@").trim().toLowerCase();
   if (!isValidEmail(email)) return "";
   if (/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|webp|ico)$/i.test(email)) return "";
   if (/^(?:noreply|no-reply|mailer-daemon)@/i.test(email)) return "";
@@ -98,10 +105,20 @@ function cleanObfuscatedDataAttr(raw) {
   return raw
     .trim()
     .replace(/###/g, "")
-    .replace(/\s*(?:\(at\)|\[at\])\s*/gi, "@")
+    .replace(/\s*(?:\((?:at|ät)\)|\[(?:at|ät)\])\s*/gi, "@")
     .replace(/(?:^|\s+)at(?:\s+|$)/gi, "@")
     .replace(/\s*(?:\(dot\)|\[dot\])\s*/gi, ".")
     .replace(/(?:^|\s+)dot(?:\s+|$)/gi, ".");
+}
+
+function decodeCloudflareEmail(hex) {
+  if (!hex || hex.length < 4 || !/^[0-9a-f]+$/i.test(hex)) return "";
+  const key = parseInt(hex.slice(0, 2), 16);
+  let decoded = "";
+  for (let i = 2; i < hex.length; i += 2) {
+    decoded += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16) ^ key);
+  }
+  return decoded;
 }
 
 export function extractEmailFromHtml(rawHtml, currentHost = "") {
@@ -113,6 +130,17 @@ export function extractEmailFromHtml(rawHtml, currentHost = "") {
     if (clean) candidates.push({ email: clean, bonus });
   };
 
+  // Strategy 0: JSON-LD script blocks & Cloudflare email protection before <script> stripping
+  for (const m of rawHtml.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    const jsonText = m[1] || "";
+    for (const em of jsonText.matchAll(/"email"\s*:\s*"([^"]+)"/gi)) {
+      pushCandidate(em[1].replace(/^mailto:/i, ""), 12);
+    }
+  }
+  for (const m of rawHtml.matchAll(/data-cfemail=["']([0-9a-f]+)["']/gi)) {
+    pushCandidate(decodeCloudflareEmail(m[1]), 12);
+  }
+
   // Strategy 1 & 2: Explicit .mail anchor href / title
   const mailClassMatches = [
     ...rawHtml.matchAll(/class="mail"[^>]*href="mailto:([^"?\s]+)"/gi),
@@ -122,7 +150,7 @@ export function extractEmailFromHtml(rawHtml, currentHost = "") {
   ];
   for (const m of mailClassMatches) pushCandidate(m[1], 15);
 
-  // Strategy 3: All generic mailto: links
+  // Strategy 3: All generic mailto: links (supports %40 URL encoding)
   for (const m of rawHtml.matchAll(/href=["']?mailto:([^"'?\s>]+)/gi)) {
     pushCandidate(m[1], 10);
   }
@@ -142,28 +170,30 @@ export function extractEmailFromHtml(rawHtml, currentHost = "") {
     pushCandidate(decodeHtmlEntities(m[1]), 10);
   }
 
-  // Strategy 7: Obfuscated [at] / [dot]
-  for (const m of rawHtml.matchAll(/[\w.\-]+\s*\[(?:at|AT)\]\s*[\w.\-]+\s*\[(?:dot|DOT)\]\s*[\w.\-]+/g)) {
+  // Strategy 7: Obfuscated [at] / [ät] / [dot] (supports multi-dot domains)
+  for (const m of rawHtml.matchAll(/[\w.\-]+\s*\[(?:at|AT|ät|ÄT)\]\s*[\w.\-]+(?:\s*\[(?:dot|DOT)\]\s*[\w.\-]+)+/g)) {
     pushCandidate(
-      m[0].replace(/\s*\[(?:at|AT)\]\s*/g, "@").replace(/\s*\[(?:dot|DOT)\]\s*/g, "."),
+      m[0].replace(/\s*\[(?:at|AT|ät|ÄT)\]\s*/g, "@").replace(/\s*\[(?:dot|DOT)\]\s*/g, "."),
       5
     );
   }
 
-  // Strategy 8: (at) / (dot) parentheses
-  for (const m of rawHtml.matchAll(/[\w.\-]+\s*\(at\)\s*[\w.\-]+\s*\(dot\)\s*[\w.\-]+/gi)) {
+  // Strategy 8: (at) / (ät) / (dot) parentheses
+  for (const m of rawHtml.matchAll(/[\w.\-]+\s*\((?:at|ät)\)\s*[\w.\-]+(?:\s*\(dot\)\s*[\w.\-]+)+/gi)) {
     pushCandidate(
-      m[0].replace(/\s*\(at\)\s*/gi, "@").replace(/\s*\(dot\)\s*/gi, "."),
+      m[0].replace(/\s*\((?:at|ät)\)\s*/gi, "@").replace(/\s*\(dot\)\s*/gi, "."),
       5
     );
   }
 
-  // Strategy 9: Broad email regex on visible text
+  // Strategy 9: Broad email regex on visible text (decode @ entities like &#64;/&commat; first)
   const visibleText = rawHtml
     .replace(/<!--[\s\S]*?-->/g, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, "")
     .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<[^>]+>/g, " ");
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&commat;|&#0*64;|&#x0*40;/gi, "@")
+    .replace(/&period;|&#0*46;|&#x0*2e;/gi, ".");
   const textMatches =
     visibleText.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}/g) || [];
   for (const m of textMatches) {

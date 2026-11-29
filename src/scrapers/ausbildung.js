@@ -168,12 +168,20 @@ export class AusbildungScraper extends BaseScraper {
           jobLinks = liveNewLinks;
         } else {
           const loadMoreBtn = this.findLoadMoreButton();
-          if (loadMoreBtn) {
+          if (loadMoreBtn && !loadMoreBtn.disabled) {
             console.log("[Ausbildung] Attempting to click 'Mehr Ergebnisse laden' button on live page...");
             loadMoreBtn.scrollIntoView({ behavior: "smooth", block: "center" });
             await sleep(300);
             loadMoreBtn.click();
-            await sleep(2000);
+            await waitForElement(
+              () => {
+                const nextLinks = this.extractJobLinksFromDoc(document).filter(
+                  (l) => !this.processedLinks.has(l)
+                );
+                return nextLinks.length > 0 ? document.body || document.documentElement : null;
+              },
+              3500
+            );
             jobLinks = this.extractJobLinksFromDoc(document).filter((l) => !this.processedLinks.has(l));
           }
         }

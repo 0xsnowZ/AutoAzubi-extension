@@ -215,6 +215,29 @@ test("Crawler - crawlWebsiteForEmailWithTimeout deduplicates concurrent requests
     const e3 = await crawlWebsiteForEmailWithTimeout("https://maschinen-demo.de/");
     assert.equal(e3, "karriere@maschinen-demo.de");
     assert.equal(fetchCalls, 2, "Subsequent lookups hit persistent LRU cache without network calls");
+
+    // Regression: timeout after finding homepage candidate preserves candidate & skips negative cache on pure timeout
+    global.chrome.runtime.sendMessage = async (msg) => {
+      if (msg.url.includes("impressum")) {
+        await new Promise((r) => setTimeout(r, 120));
+        return { success: false };
+      }
+      if (msg.url.includes("partial-timeout-demo.de")) {
+        return { success: true, text: '<a href="mailto:info@partial-timeout-demo.de">Mail</a><a href="/impressum">Imp</a>' };
+      }
+      await new Promise((r) => setTimeout(r, 120));
+      return { success: false };
+    };
+    const partialEmail = await crawlWebsiteForEmailWithTimeout("https://partial-timeout-demo.de/", 40);
+    assert.equal(partialEmail, "info@partial-timeout-demo.de", "Timeout must preserve already-found homepage email");
+
+    const pureTimeoutEmail = await crawlWebsiteForEmailWithTimeout("https://slow-empty-demo.de/", 30);
+    assert.equal(pureTimeoutEmail, "");
+    assert.equal(
+      crawledDomains.get("slow-empty-demo.de"),
+      undefined,
+      "Aborted timeout without candidates must not poison negative cache"
+    );
   } finally {
     crawledDomains.clear();
     mock.restore();
@@ -573,6 +596,37 @@ test("E2E Queue - PopupGmaps + background/index.js + GMapsScraper run multi-city
       ["jobs@berlin-cloud-demo.de", "karriere@bavaria-data-demo.de"]
     );
     assert.ok(queueProgressEvents.length >= 2);
+
+    // Regression: fetch_text must fail cleanly on HTTP 429/403 instead of returning error HTML as success
+    const prevFetch = global.fetch;
+    global.fetch = async () => ({
+      ok: false,
+      status: 429,
+      headers: { get: () => "text/html" },
+      arrayBuffer: async () => new ArrayBuffer(0),
+      text: async () => "Too Many Requests",
+    });
+    const errResp = await global.chrome.runtime.sendMessage({
+      action: "fetch_text",
+      url: "https://www.dasoertliche.de/?kw=IT&ci=Berlin",
+    });
+    global.fetch = prevFetch;
+    assert.equal(errResp.success, false);
+    assert.match(errResp.error, /HTTP 429/);
+
+    // Regression: stopGmapsQueue must clear isScraping/isPaused/activeTabId even if tab content script doesn't reply
+    store.isScraping = true;
+    store.isPaused = true;
+    store.activeTabId = 99;
+    store.gmapsBatchState = { active: true, tabId: 99, currentIndex: 0, items: [{ keyword: "IT", city: "Berlin" }] };
+    const prevTabSend = global.chrome.tabs.sendMessage;
+    global.chrome.tabs.sendMessage = () => {};
+    await global.chrome.runtime.sendMessage({ action: "stopGmapsQueue" });
+    global.chrome.tabs.sendMessage = prevTabSend;
+    assert.equal(store.gmapsBatchState.active, false);
+    assert.equal(store.isScraping, false);
+    assert.equal(store.isPaused, false);
+    assert.equal(store.activeTabId, null);
   } finally {
     crawledDomains.clear();
     global.document = prevGlobals.document;

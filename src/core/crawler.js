@@ -15,9 +15,18 @@ export const crawledDomains = new PersistentLRUCache({
 const inflightDomainCrawls = new Map();
 
 export async function fetchWithRetry(url, options = {}, retries = 2, baseDelayMs = 1000) {
+  const { timeoutMs = 15000, ...restOptions } = options || {};
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let timeoutId = null;
+    let fetchOpts = restOptions;
+    if (!restOptions.signal && timeoutMs > 0 && typeof AbortController !== "undefined") {
+      const controller = new AbortController();
+      timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+      fetchOpts = { ...restOptions, signal: controller.signal };
+    }
     try {
-      const response = await fetch(url, options);
+      const response = await fetch(url, fetchOpts);
+      if (timeoutId) clearTimeout(timeoutId);
       if (response.ok || attempt >= retries) return response;
       if (response.status === 429) {
         const retryAfter = parseInt(response.headers.get("Retry-After")) || 0;
@@ -28,6 +37,7 @@ export async function fetchWithRetry(url, options = {}, retries = 2, baseDelayMs
       }
       console.warn(`[fetchWithRetry] Attempt ${attempt + 1}/${retries + 1} failed (HTTP ${response.status}): ${url}`);
     } catch (err) {
+      if (timeoutId) clearTimeout(timeoutId);
       if (attempt >= retries) throw err;
       console.warn(`[fetchWithRetry] Attempt ${attempt + 1}/${retries + 1} error: ${err.message}`);
     }
@@ -35,11 +45,11 @@ export async function fetchWithRetry(url, options = {}, retries = 2, baseDelayMs
   }
 }
 
-export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
+export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidatesOut = null) {
   if (!websiteUrl) return "";
   if (signal && signal.aborted) return "";
 
-  const discoveredCandidates = [];
+  const discoveredCandidates = Array.isArray(candidatesOut) ? candidatesOut : [];
   const considerEmail = (email, sourceUrl) => {
     if (!email) return false;
     discoveredCandidates.push(email);
@@ -73,6 +83,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
         return homeEmail;
       }
     }
+    if (signal && signal.aborted) return selectBestEmail(discoveredCandidates);
 
     const contactCandidates = [];
     const pageHtml = homeResp && homeResp.success && homeResp.text ? homeResp.text : "";
@@ -218,25 +229,32 @@ export async function crawlWebsiteForEmailWithTimeout(websiteUrl, timeoutMs = 50
 
     const crawlPromise = (async () => {
       const controller = new AbortController();
+      const discoveredCandidates = [];
+      let timedOut = false;
       let timeoutId;
       const timeoutPromise = new Promise((resolve) => {
         timeoutId = setTimeout(() => {
+          timedOut = true;
           controller.abort();
-          resolve("");
+          resolve(selectBestEmail(discoveredCandidates));
         }, timeoutMs);
       });
 
       try {
         const email = await Promise.race([
-          crawlWebsiteForEmail(normalized, controller.signal),
+          crawlWebsiteForEmail(normalized, controller.signal, discoveredCandidates),
           timeoutPromise,
         ]);
         clearTimeout(timeoutId);
-        await crawledDomains.setAsync(domain, email || "");
-        return email || "";
+        const finalEmail = email || selectBestEmail(discoveredCandidates);
+        // Only write negative cache when the crawl finished cleanly without timing out
+        if (finalEmail || !timedOut) {
+          await crawledDomains.setAsync(domain, finalEmail || "");
+        }
+        return finalEmail || "";
       } catch {
         clearTimeout(timeoutId);
-        return "";
+        return selectBestEmail(discoveredCandidates);
       } finally {
         inflightDomainCrawls.delete(domain);
       }

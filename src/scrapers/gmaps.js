@@ -18,6 +18,38 @@ export class GMapsScraper extends BaseScraper {
     this._seenGmapsDomKeys = new Set();
   }
 
+  _splitSearchQuery(rawQuery) {
+    const clean = (rawQuery || "").trim();
+    if (!clean) return { keyword: "", city: "" };
+
+    const inIndex = clean.toLowerCase().lastIndexOf(" in ");
+    if (inIndex !== -1) {
+      return {
+        keyword: clean.substring(0, inIndex).trim(),
+        city: clean.substring(inIndex + 4).trim(),
+      };
+    }
+
+    const prefixCityMatch = clean.match(
+      /^(.+?)\s+((?:Bad|Sankt|St\.|Schw[äa]bisch|Gro[ßs]|Klein|Neu|Alt)\s+\S+)$/i
+    );
+    if (prefixCityMatch) {
+      return {
+        keyword: prefixCityMatch[1].trim(),
+        city: prefixCityMatch[2].trim(),
+      };
+    }
+
+    const lastSpace = clean.lastIndexOf(" ");
+    if (lastSpace !== -1) {
+      return {
+        keyword: clean.substring(0, lastSpace).trim(),
+        city: clean.substring(lastSpace + 1).trim(),
+      };
+    }
+    return { keyword: clean, city: "" };
+  }
+
   extractKwAndCity() {
     if (this._startOpts && this._startOpts.queueKeyword && this._startOpts.queueCity) {
       return {
@@ -38,42 +70,18 @@ export class GMapsScraper extends BaseScraper {
     const urlParams = new URLSearchParams(searchStr);
     const query = urlParams.get("query") || "";
 
-    let keyword = "";
-    let city = "";
-
-    const inIndex = query.toLowerCase().lastIndexOf(" in ");
-    if (inIndex !== -1) {
-      keyword = query.substring(0, inIndex).trim();
-      city = query.substring(inIndex + 4).trim();
-    } else if (query) {
-      const lastSpace = query.lastIndexOf(" ");
-      if (lastSpace !== -1) {
-        keyword = query.substring(0, lastSpace).trim();
-        city = query.substring(lastSpace + 1).trim();
-      } else {
-        keyword = query.trim();
-      }
-    } else if (pathname) {
+    if (query) {
+      return this._splitSearchQuery(query);
+    }
+    if (pathname) {
       const parts = pathname.split("/");
       const searchIndex = parts.indexOf("search");
       if (searchIndex !== -1 && parts[searchIndex + 1]) {
         const decodedSearch = decodeURIComponent(parts[searchIndex + 1].replace(/\+/g, " "));
-        const pathInIndex = decodedSearch.toLowerCase().lastIndexOf(" in ");
-        if (pathInIndex !== -1) {
-          keyword = decodedSearch.substring(0, pathInIndex).trim();
-          city = decodedSearch.substring(pathInIndex + 4).trim();
-        } else {
-          const lastSpace = decodedSearch.lastIndexOf(" ");
-          if (lastSpace !== -1) {
-            keyword = decodedSearch.substring(0, lastSpace).trim();
-            city = decodedSearch.substring(lastSpace + 1).trim();
-          } else {
-            keyword = decodedSearch.trim();
-          }
-        }
+        return this._splitSearchQuery(decodedSearch);
       }
     }
-    return { keyword, city };
+    return { keyword: "", city: "" };
   }
 
   async countResults() {
@@ -305,8 +313,26 @@ export class GMapsScraper extends BaseScraper {
         : (inlinePhoneEl.textContent || "").trim();
     }
 
-    const addressEl = container.querySelector && container.querySelector(".W4Efsd span, [data-item-id='address']");
-    const address = addressEl ? addressEl.textContent.trim() : "";
+    const explicitAddrEl = container.querySelector && container.querySelector("[data-item-id='address']");
+    let address = explicitAddrEl ? explicitAddrEl.textContent.trim() : "";
+    if (!address && container.querySelectorAll) {
+      const spanTexts = Array.from(container.querySelectorAll(".W4Efsd span"))
+        .map((el) => (el.textContent || "").trim())
+        .filter((t) => {
+          if (!t || t === "·" || t.length < 4) return false;
+          if (/^\d+(?:[.,]\d+)?(?:\s*\(\d[\d.]*\))?$/.test(t)) return false;
+          if (/^(?:geöffnet|geschlossen|open|closed|rund um die uhr)/i.test(t)) return false;
+          return true;
+        });
+      address =
+        spanTexts.find((t) => /\b\d{4,5}\b/.test(t)) ||
+        spanTexts.find(
+          (t) =>
+            /(?:str|straße|strasse|weg|platz|allee|ring|damm|gasse|hof|am\s|im\s)/i.test(t) &&
+            /\d/.test(t)
+        ) ||
+        "";
+    }
 
     const inlineEmail = extractEmailFromHtml(container.innerHTML || "", "google.com");
 
@@ -329,8 +355,11 @@ export class GMapsScraper extends BaseScraper {
 
     let addedTotal = 0;
     const seenCardRefs = new Set();
+    const maxScrolls = Math.min(Math.max(Math.ceil((this.targetLimit || 50) / 5), 5), 30);
+    let prevScrollHeight = 0;
+    let stagnantScrolls = 0;
 
-    for (let scrollAttempt = 0; scrollAttempt < 2 && this.canContinue(); scrollAttempt++) {
+    for (let scrollAttempt = 0; scrollAttempt < maxScrolls && this.canContinue(); scrollAttempt++) {
       if (!(await this.waitIfPaused())) return addedTotal;
 
       const rawNodes = Array.from(
@@ -348,6 +377,7 @@ export class GMapsScraper extends BaseScraper {
       }
 
       if (cards.length > 0) {
+        stagnantScrolls = 0;
         this.markCandidatesSeen(cards.length, document);
 
         for (const card of cards) {
@@ -365,8 +395,10 @@ export class GMapsScraper extends BaseScraper {
           this.sendProgress(`Maps DOM: ${cardInfo.company}`);
 
           let { website, address, phone, email, link } = cardInfo;
+          const needsDetailPanel =
+            !email && (!website || !address || !/\b\d{4,5}\b/.test(address) || !phone);
 
-          if (!website && !email && cardInfo.clickTarget && typeof cardInfo.clickTarget.click === "function") {
+          if (needsDetailPanel && cardInfo.clickTarget && typeof cardInfo.clickTarget.click === "function") {
             cardInfo.clickTarget.click();
             await waitForElement(
               () => {
@@ -377,7 +409,10 @@ export class GMapsScraper extends BaseScraper {
               1500
             );
             const panelInfo = this.extractActiveGoogleMapsPanel(document);
-            if (panelInfo) {
+            if (
+              panelInfo &&
+              (!panelInfo.company || panelInfo.company.toLowerCase() === cardInfo.company.toLowerCase())
+            ) {
               website = website || panelInfo.website;
               address = address || panelInfo.address;
               phone = phone || panelInfo.phone;
@@ -416,7 +451,7 @@ export class GMapsScraper extends BaseScraper {
           if (panelInfo.website) {
             email = await this.fallbackDeepEmailLookup(panelInfo.website, "Google Maps DOM");
           }
-          if (email && this.addLead({ ...panelInfo, email }, true)) {
+          if (email && this.addLead({ ...panelInfo, jobTitle: this.currentKeyword || "", email }, true)) {
             addedTotal++;
           }
         }
@@ -425,7 +460,16 @@ export class GMapsScraper extends BaseScraper {
 
       if (!this.canContinue()) break;
       const feed = document.querySelector('[role="feed"]');
+      const endOfList =
+        feed && /(?:ende der liste|reached the end)/i.test(feed.textContent || "");
+      if (endOfList) break;
+
       if (feed && typeof feed.scrollTop === "number" && feed.scrollHeight > feed.scrollTop) {
+        if (cards.length === 0 && feed.scrollHeight === prevScrollHeight) {
+          stagnantScrolls++;
+          if (stagnantScrolls >= 2) break;
+        }
+        prevScrollHeight = feed.scrollHeight;
         feed.scrollTop = feed.scrollHeight;
         await sleep(900);
       } else {

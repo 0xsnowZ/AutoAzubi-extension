@@ -80,6 +80,7 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
       )
         .then((res) => {
           clearTimeout(timeoutId);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return readDecodedResponseText(res);
         })
         .then((text) => sendResponse({ success: true, text }))
@@ -174,37 +175,72 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
         tabId: request.reuseTabId || null,
       };
 
-      const startQueueOnTab = (tabId) => {
+      const finishStartResponse = (tabId) => {
         queueState.tabId = tabId;
         for (const key of Array.from(dispatchedQueueSteps)) {
           if (key.startsWith(`${tabId}:`)) dispatchedQueueSteps.delete(key);
         }
-        chrome.storage.local.remove("gmapsScrapingSession", () => {
-          chrome.storage.local.set(
-            {
-              [GMAPS_BATCH_STATE_KEY]: queueState,
-              isScraping: true,
-              isPaused: false,
-              activeTabId: tabId,
-              activePortal: "Google Maps",
-            },
-            () => {
-              broadcastQueueProgress(queueState);
-              sendResponse({ success: true, tabId });
-            }
-          );
-        });
+        chrome.storage.local.set(
+          {
+            [GMAPS_BATCH_STATE_KEY]: queueState,
+            activeTabId: tabId,
+          },
+          () => {
+            broadcastQueueProgress(queueState);
+            sendResponse({ success: true, tabId });
+          }
+        );
       };
 
-      if (request.reuseTabId) {
-        chrome.tabs.update(request.reuseTabId, { url: items[0].url, active: true }, (updated) => {
-          startQueueOnTab(updated?.id || request.reuseTabId);
-        });
-      } else {
-        chrome.tabs.create({ url: items[0].url, active: true }, (created) => {
-          startQueueOnTab(created.id);
-        });
-      }
+      // Persist batch state and clear any prior session BEFORE triggering tab navigation so early onUpdated events don't race.
+      chrome.storage.local.remove("gmapsScrapingSession", () => {
+        chrome.storage.local.set(
+          {
+            [GMAPS_BATCH_STATE_KEY]: queueState,
+            isScraping: true,
+            isPaused: false,
+            activeTabId: request.reuseTabId || null,
+            activePortal: "Google Maps",
+          },
+          () => {
+            if (request.reuseTabId) {
+              for (const key of Array.from(dispatchedQueueSteps)) {
+                if (key.startsWith(`${request.reuseTabId}:`)) dispatchedQueueSteps.delete(key);
+              }
+              chrome.tabs.update(request.reuseTabId, { url: items[0].url, active: true }, (updated) => {
+                if (chrome.runtime?.lastError) {
+                  chrome.storage.local.set({
+                    [GMAPS_BATCH_STATE_KEY]: { ...queueState, active: false },
+                    isScraping: false,
+                    isPaused: false,
+                    activeTabId: null,
+                  });
+                  sendResponse({ success: false, error: chrome.runtime.lastError.message });
+                  return;
+                }
+                finishStartResponse(updated?.id || request.reuseTabId);
+              });
+            } else {
+              chrome.tabs.create({ url: items[0].url, active: true }, (created) => {
+                if (chrome.runtime?.lastError || !created || !created.id) {
+                  chrome.storage.local.set({
+                    [GMAPS_BATCH_STATE_KEY]: { ...queueState, active: false },
+                    isScraping: false,
+                    isPaused: false,
+                    activeTabId: null,
+                  });
+                  sendResponse({
+                    success: false,
+                    error: chrome.runtime?.lastError?.message || "Failed to open search tab",
+                  });
+                  return;
+                }
+                finishStartResponse(created.id);
+              });
+            }
+          }
+        );
+      });
       return true;
     }
 
@@ -212,15 +248,24 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
       chrome.storage.local.get([GMAPS_BATCH_STATE_KEY], (res) => {
         const prev = res[GMAPS_BATCH_STATE_KEY];
         const nextState = { ...(prev || {}), active: false };
-        chrome.storage.local.set({ [GMAPS_BATCH_STATE_KEY]: nextState }, () => {
-          if (prev && prev.tabId && chrome.tabs && chrome.tabs.sendMessage) {
-            chrome.tabs.sendMessage(prev.tabId, { action: "stop" }, () => {
-              void chrome.runtime?.lastError;
-            });
+        chrome.storage.local.set(
+          {
+            [GMAPS_BATCH_STATE_KEY]: nextState,
+            isScraping: false,
+            isPaused: false,
+            activeTabId: null,
+          },
+          () => {
+            if (prev && prev.tabId && chrome.tabs && chrome.tabs.sendMessage) {
+              chrome.tabs.sendMessage(prev.tabId, { action: "stop" }, () => {
+                void chrome.runtime?.lastError;
+              });
+            }
+            setBadgeTextSafe(prev?.tabId ? { text: "", tabId: prev.tabId } : { text: "" });
+            broadcastQueueProgress(nextState);
+            sendResponse({ success: true });
           }
-          broadcastQueueProgress(nextState);
-          sendResponse({ success: true });
-        });
+        );
       });
       return true;
     }

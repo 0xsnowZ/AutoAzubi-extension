@@ -22,7 +22,9 @@ export class AubiPlusScraper extends BaseScraper {
     this.currentPageUrl = "";
     this._pageCompleted = false;
     this.emptyPageCount = 0;
+    this.dryPageCount = 0;
     this.MAX_EMPTY_PAGES = 10;
+    this.MAX_DRY_PAGES = 20;
     this.BATCH_SIZE = 5;
   }
 
@@ -32,6 +34,7 @@ export class AubiPlusScraper extends BaseScraper {
     this._pageCompleted = false;
     this.seenUrls.clear();
     this.emptyPageCount = 0;
+    this.dryPageCount = 0;
     await super.reset();
   }
 
@@ -102,9 +105,11 @@ export class AubiPlusScraper extends BaseScraper {
       try {
         console.log(`[AubiPlus] Resuming at page ${this.currentPage}: ${this.currentPageUrl}`);
         const res = await fetchWithRetry(this.currentPageUrl);
-        const text = await res.text();
-        docToSearch = parseHtml(text);
-        needsNextNavigation = this._pageCompleted;
+        if (res && res.ok) {
+          const text = await res.text();
+          docToSearch = parseHtml(text);
+          needsNextNavigation = this._pageCompleted;
+        }
       } catch (e) {
         console.error("[AubiPlus] Error resuming at pageUrl, falling back to document:", e);
       }
@@ -135,6 +140,10 @@ export class AubiPlusScraper extends BaseScraper {
           const nextUrl = resolveHref(rawHref, "https://www.aubi-plus.de");
           console.log("[AubiPlus] Fetching next page: ", nextUrl);
           const res = await fetchWithRetry(nextUrl);
+          if (!res || !res.ok) {
+            console.warn(`[AubiPlus] Next page fetch failed (${res?.status}): ${nextUrl}`);
+            break;
+          }
           const text = await res.text();
           docToSearch = parseHtml(text);
           this.currentPageUrl = nextUrl;
@@ -187,6 +196,7 @@ export class AubiPlusScraper extends BaseScraper {
       }
 
       this.emptyPageCount = 0;
+      const countBefore = this.scrapedData.length;
 
       const batchResult = await this.processBatch(cardUrls, {
         batchSize: this.BATCH_SIZE,
@@ -196,6 +206,7 @@ export class AubiPlusScraper extends BaseScraper {
         worker: async (href) => {
           try {
             const response = await fetchWithRetry(href);
+            if (!response || !response.ok) return;
             const text = await response.text();
             const doc = parseHtml(text);
 
@@ -266,6 +277,16 @@ export class AubiPlusScraper extends BaseScraper {
         },
       });
       if (batchResult.pausedOut) return;
+
+      if (this.scrapedData.length === countBefore) {
+        this.dryPageCount++;
+        if (this.dryPageCount >= this.MAX_DRY_PAGES) {
+          console.log(`[AubiPlus] Stopping after ${this.MAX_DRY_PAGES} consecutive pages without leads.`);
+          break;
+        }
+      } else {
+        this.dryPageCount = 0;
+      }
 
       this._pageCompleted = true;
       this.currentPage++;

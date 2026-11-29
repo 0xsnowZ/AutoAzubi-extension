@@ -39,6 +39,22 @@ test("Export - _splitAddress parses German addresses correctly", () => {
   assert.equal(t6.street, "Remote / Deutschlandweit");
   assert.equal(t6.plz, "");
   assert.equal(t6.city, "");
+
+  // 4-digit Swiss and Austrian PLZs + optional country prefix
+  const chAddr = _splitAddress("Bahnhofstrasse 10, 8005 Zürich");
+  assert.equal(chAddr.street, "Bahnhofstrasse 10");
+  assert.equal(chAddr.plz, "8005");
+  assert.equal(chAddr.city, "Zürich");
+
+  const atAddr = _splitAddress("Kärntner Ring 5 1010 Wien");
+  assert.equal(atAddr.street, "Kärntner Ring 5");
+  assert.equal(atAddr.plz, "1010");
+  assert.equal(atAddr.city, "Wien");
+
+  const chPrefixed = _splitAddress("CH-8005 Zürich");
+  assert.equal(chPrefixed.street, "");
+  assert.equal(chPrefixed.plz, "8005");
+  assert.equal(chPrefixed.city, "Zürich");
 });
 
 test("Export - _cleanPhone strips prefixes and suffixes", () => {

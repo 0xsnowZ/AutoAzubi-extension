@@ -69,7 +69,7 @@ export function isForbiddenHost(hostname) {
     return isForbiddenIpv4(mappedIpv4);
   }
   if (host === "::1" || host === "::" || /^(?:0+:){1,7}0*1?$/.test(host)) return true;
-  if (/^(fc|fd|fe[89ab]|ff)/i.test(host)) return true;
+  if (host.includes(":") && /^(fc|fd|fe[89ab]|ff)/i.test(host)) return true;
   return false;
 }
 

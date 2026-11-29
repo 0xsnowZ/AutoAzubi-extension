@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { parseHTML } from "linkedom";
 import { extractEmailFromHtml } from "../src/core/email.js";
-import { extractCompanyFromDoc, extractPhoneFromHtml } from "../src/core/extractors.js";
+import { extractCompanyFromDoc, extractPhoneFromHtml, extractWebsiteFromDoc } from "../src/core/extractors.js";
 import { ArbeitsagenturScraper } from "../src/scrapers/arbeitsagentur.js";
 import { AusbildungScraper } from "../src/scrapers/ausbildung.js";
 import { AubiPlusScraper } from "../src/scrapers/aubiplus.js";
@@ -339,4 +340,70 @@ test("GMapsScraper - prioritizes live Google Maps URL query over stale storage q
   const emptyKwCity = scraper.extractKwAndCity();
   assert.equal(emptyKwCity.keyword, "");
   assert.equal(emptyKwCity.city, "");
+});
+
+test("Regressions - email decoding, website query preservation, GMaps multi-word cities & Arbeitsagentur fields", () => {
+  // 1. JSON-LD email, Cloudflare data-cfemail, &#64; entity, %40 mailto, and [ät] obfuscation
+  assert.equal(
+    extractEmailFromHtml('<script type="application/ld+json">{"hiringOrganization":{"email":"hr@jsonld-demo.de"}}</script>'),
+    "hr@jsonld-demo.de"
+  );
+  // XOR key 0x2a: "jobs@cf-demo.de" encoded
+  const cfPlain = "jobs@cf-demo.de";
+  const cfHex =
+    "2a" +
+    Array.from(cfPlain)
+      .map((c) => (c.charCodeAt(0) ^ 0x2a).toString(16).padStart(2, "0"))
+      .join("");
+  assert.equal(extractEmailFromHtml(`<span data-cfemail="${cfHex}">protected</span>`), cfPlain);
+  assert.equal(extractEmailFromHtml("<p>Kontakt: ausbildung&#64;entity-demo.de</p>"), "ausbildung@entity-demo.de");
+  assert.equal(extractEmailFromHtml('<a href="mailto:bewerbung%40encoded-demo.de">Mail</a>'), "bewerbung@encoded-demo.de");
+  assert.equal(extractEmailFromHtml("<p>karriere [ät] sub [dot] firma [dot] de</p>"), "karriere@sub.firma.de");
+
+  // 2. extractWebsiteFromDoc preserves non-tracking query params & skips Cookiebot banner links
+  const parsedDoc = parseHTML(`
+    <html><body>
+      <a href="https://consent.cookiebot.com/privacy?utm_source=portal">Cookie</a>
+      <a href="https://www.kmu-betrieb.de/?id=42&utm_campaign=azubi">Zur Website</a>
+    </body></html>
+  `);
+  assert.equal(extractWebsiteFromDoc(parsedDoc.document, "ausbildung.de"), "https://www.kmu-betrieb.de/?id=42");
+
+  // 3. GMaps multi-word city prefix parsing & skipping rating spans in DOM cards
+  const gmaps = new GMapsScraper();
+  assert.deepEqual(gmaps._splitSearchQuery("Fachinformatiker Bad Homburg"), {
+    keyword: "Fachinformatiker",
+    city: "Bad Homburg",
+  });
+
+  const mapsCardDoc = parseHTML(`
+    <div role="article">
+      <a class="hfpxzc" aria-label="Elektro Nord GmbH" href="/maps/place/Elektro+Nord/"></a>
+      <div class="W4Efsd"><span>4,8</span><span>(34)</span><span>Elektriker</span></div>
+      <div class="W4Efsd"><span>Am Bahnhof 5, 10115 Berlin</span></div>
+    </div>
+  `);
+  const cardData = gmaps.extractGoogleMapsCardData(mapsCardDoc.document.querySelector('[role="article"]'));
+  assert.equal(cardData.address, "Am Bahnhof 5, 10115 Berlin");
+
+  // 4. Arbeitsagentur prepositional street detection & no jobTitle-in-company collision
+  const aa = new ArbeitsagenturScraper();
+  const aaDoc = parseHTML(`
+    <html><body>
+      <h1 id="detail-kopfbereich-titel">Mechatroniker (m/w/d)</h1>
+      <div id="detail-bewerbung-adresse">Tech GmbH<br>Am Bahnhof 5<br>10115 Berlin</div>
+      <a id="detail-bewerbung-mail" href="mailto:jobs@tech-demo.de">jobs@tech-demo.de</a>
+    </body></html>
+  `);
+  const prevDoc = global.document;
+  try {
+    global.document = aaDoc.document;
+    const extracted = aa.extractInfo();
+    assert.equal(extracted.company, "Tech GmbH");
+    assert.equal(extracted.contact, "");
+    assert.equal(extracted.address, "Am Bahnhof 5, 10115 Berlin");
+    assert.equal(extracted.jobTitle, "Mechatroniker (m/w/d)");
+  } finally {
+    global.document = prevDoc;
+  }
 });
