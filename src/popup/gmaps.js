@@ -66,15 +66,39 @@ export const PopupGmaps = {
     "Wiesbaden",
   ],
 
-  setupAutocomplete(inputEl, dropdownEl, list, onSelect, getI18nString) {
+  INDUSTRY_HINTS: {
+    Pflege: { en: "Healthcare / Care", fr: "Santé / Soins", ar: "الرعاية الصحية" },
+    Klinik: { en: "Clinic", fr: "Clinique", ar: "عيادة" },
+    Krankenhaus: { en: "Hospital", fr: "Hôpital", ar: "مستشفى" },
+    Pflegedienst: { en: "Nursing Service", fr: "Soins à domicile", ar: "خدمات التمريض" },
+    Altenpflege: { en: "Elder Care", fr: "Gériatrie", ar: "رعاية المسنين" },
+    Sanitär: { en: "Plumbing / HVAC", fr: "Plomberie / Chauffage", ar: "السباكة" },
+    Heizung: { en: "Heating", fr: "Chauffage", ar: "التدفئة" },
+    Elektriker: { en: "Electrician", fr: "Électricien", ar: "كهربائي" },
+    Einzelhandel: { en: "Retail", fr: "Commerce de détail", ar: "التجزئة" },
+    Spedition: { en: "Logistics / Freight", fr: "Logistique", ar: "الشحن واللوجستيات" },
+    Handwerk: { en: "Trades / Crafts", fr: "Artisanat", ar: "الحرف اليدوية" },
+    Systemintegration: { en: "IT Systems", fr: "Systèmes IT", ar: "تكنولوجيا المعلومات" },
+    Softwareentwicklung: { en: "Software Dev", fr: "Dév. logiciel", ar: "تطوير البرمجيات" },
+    Netzwerktechnik: { en: "Networking", fr: "Réseaux", ar: "هندسة الشبكات" },
+  },
+
+  setupAutocomplete(inputEl, dropdownEl, list, onSelect, getI18nString, options = {}) {
     if (!inputEl || !dropdownEl) return;
     let selectedIndex = -1;
     const _getStr = getI18nString || ((key) => key);
+    const getHintMap = options.getHints || (() => null);
+
+    function setExpanded(isOpen) {
+      inputEl.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    }
 
     function updateSelection(items) {
       items.forEach((it, idx) => {
-        it.classList.toggle("active", idx === selectedIndex);
-        if (idx === selectedIndex) {
+        const isActive = idx === selectedIndex;
+        it.classList.toggle("active", isActive);
+        it.setAttribute("aria-selected", isActive ? "true" : "false");
+        if (isActive) {
           it.scrollIntoView({ block: "nearest" });
         }
       });
@@ -83,7 +107,13 @@ export const PopupGmaps = {
     function renderOptions(filterText = "") {
       const segment = filterText.split(/[,;]/).pop() || "";
       const query = segment.toLowerCase().trim();
-      const matches = list.filter((item) => item.toLowerCase().includes(query));
+      const hints = getHintMap();
+      const lang = (document && document.documentElement && document.documentElement.lang) || "en";
+      const matches = list.filter((item) => {
+        if (item.toLowerCase().includes(query)) return true;
+        const localizedHint = hints && hints[item] && hints[item][lang];
+        return localizedHint ? localizedHint.toLowerCase().includes(query) : false;
+      });
 
       dropdownEl.innerHTML = "";
       selectedIndex = -1;
@@ -97,17 +127,23 @@ export const PopupGmaps = {
         matches.forEach((item) => {
           const div = document.createElement("div");
           div.className = "gmaps-autocomplete-item";
-          div.textContent = item;
+          div.setAttribute("role", "option");
+          div.setAttribute("aria-selected", "false");
+          div.dataset.value = item;
+          const localizedHint = hints && hints[item] && lang !== "de" && hints[item][lang];
+          div.textContent = localizedHint ? `${item} · ${localizedHint}` : item;
           div.addEventListener("mousedown", (e) => {
             e.preventDefault();
             inputEl.value = applyTokenSelection(inputEl.value, item);
             dropdownEl.classList.add("hidden");
+            setExpanded(false);
             if (onSelect) onSelect(item);
           });
           dropdownEl.appendChild(div);
         });
       }
       dropdownEl.classList.remove("hidden");
+      setExpanded(true);
     }
 
     inputEl.addEventListener("focus", () => {
@@ -133,19 +169,22 @@ export const PopupGmaps = {
       } else if (e.key === "Enter") {
         if (selectedIndex >= 0 && selectedIndex < items.length) {
           e.preventDefault();
-          const chosen = items[selectedIndex].textContent;
+          const chosen = items[selectedIndex].dataset?.value || items[selectedIndex].textContent;
           inputEl.value = applyTokenSelection(inputEl.value, chosen);
           dropdownEl.classList.add("hidden");
+          setExpanded(false);
           if (onSelect) onSelect(chosen);
         }
       } else if (e.key === "Escape") {
         dropdownEl.classList.add("hidden");
+        setExpanded(false);
       }
     });
 
     document.addEventListener("click", (e) => {
       if (!inputEl.contains(e.target) && !dropdownEl.contains(e.target)) {
         dropdownEl.classList.add("hidden");
+        setExpanded(false);
       }
     });
   },
@@ -182,9 +221,12 @@ export const PopupGmaps = {
       queueListEl,
       queueAddBtn,
       queueRunBtn,
+      queueStopBtn,
       queueClearBtn,
       queueStatusEl,
+      gmapsLimitInput,
       getLimit,
+      onLimitChange,
       getSettings,
       toastContainer,
       getI18nString,
@@ -199,9 +241,14 @@ export const PopupGmaps = {
     const renderQueue = () => {
       if (queueRunBtn) {
         queueRunBtn.disabled = queueItems.length === 0 || batchActive;
+        queueRunBtn.classList.toggle("hidden", batchActive);
+      }
+      if (queueStopBtn) {
+        queueStopBtn.classList.toggle("hidden", !batchActive);
+        queueStopBtn.disabled = !batchActive;
       }
       if (queueClearBtn) {
-        queueClearBtn.disabled = queueItems.length === 0;
+        queueClearBtn.disabled = queueItems.length === 0 && !batchActive;
       }
       if (!queueListEl) return;
 
@@ -247,10 +294,21 @@ export const PopupGmaps = {
           cityInput.focus();
         }
       },
-      getI18nString
+      getI18nString,
+      { getHints: () => this.INDUSTRY_HINTS }
     );
 
     this.setupAutocomplete(cityInput, cityDropdown, this.CITIES, null, getI18nString);
+
+    if (gmapsLimitInput && getLimit) {
+      gmapsLimitInput.value = String(getLimit());
+      const syncFromGmaps = () => {
+        const val = Math.max(1, parseInt(gmapsLimitInput.value, 10) || 50);
+        if (onLimitChange) onLimitChange(val);
+      };
+      gmapsLimitInput.addEventListener("input", syncFromGmaps);
+      gmapsLimitInput.addEventListener("change", syncFromGmaps);
+    }
 
     chrome.storage.local.get(
       ["lastGmapsKw", "lastGmapsCity", GMAPS_QUEUE_STORAGE_KEY, GMAPS_BATCH_STATE_KEY],
@@ -324,12 +382,33 @@ export const PopupGmaps = {
         const added = queueItems.length - prevLen;
         chrome.storage.local.set({ [GMAPS_QUEUE_STORAGE_KEY]: queueItems }, () => {
           renderQueue();
-          const msg = (getI18nString("gmapsQueueAdded") || "Added {count} search(es) to queue").replace(
-            "{count}",
-            String(added)
-          );
-          showToast(toastContainer, msg, "success");
+          if (added === 0) {
+            showToast(toastContainer, getI18nString("gmapsQueueAllDuplicates") || "Already in queue", "info");
+          } else {
+            const msg = (getI18nString("gmapsQueueAdded") || "Added {count} search(es) to queue").replace(
+              "{count}",
+              String(added)
+            );
+            showToast(toastContainer, msg, "success");
+          }
         });
+      });
+    }
+
+    if (queueStopBtn) {
+      queueStopBtn.addEventListener("click", () => {
+        batchActive = false;
+        this.updateQueueStatus({ active: false });
+        renderQueue();
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+          const p = chrome.runtime.sendMessage({ action: "stopGmapsQueue" });
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
+        showToast(
+          toastContainer,
+          getI18nString("gmapsQueueStopped") || "Batch stopped — queued cities kept",
+          "info"
+        );
       });
     }
 
@@ -384,8 +463,10 @@ export const PopupGmaps = {
       searchBtn.addEventListener("click", () => {
         const kwRaw = (keywordInput ? keywordInput.value : "").trim();
         const cityRaw = (cityInput ? cityInput.value : "").trim();
-        const kw = parseCommaTokens(kwRaw)[0] || kwRaw;
-        const city = parseCommaTokens(cityRaw)[0] || cityRaw;
+        const kwTokens = parseCommaTokens(kwRaw);
+        const cityTokens = parseCommaTokens(cityRaw);
+        const kw = kwTokens[0] || kwRaw;
+        const city = cityTokens[0] || cityRaw;
 
         if (!kw && !city) {
           showToast(toastContainer, getI18nString("gmapsFillBoth"), "warning");
@@ -401,6 +482,14 @@ export const PopupGmaps = {
           showToast(toastContainer, getI18nString("gmapsFillCity"), "warning");
           if (cityInput) cityInput.focus();
           return;
+        }
+
+        if (kwTokens.length > 1 || cityTokens.length > 1) {
+          showToast(
+            toastContainer,
+            getI18nString("gmapsMultiCitySearchHint") || "Opening first match — use + Queue to run all combinations",
+            "info"
+          );
         }
 
         chrome.storage.local.set({ lastGmapsKw: kw, lastGmapsCity: city }, () => {

@@ -39,6 +39,7 @@ export function createPreviewController({
   getStrings,
   onDeleteLead,
   onClearFiltered,
+  onFilterChange,
 }) {
   let lastPreviewUpdate = 0;
   let previewThrottleTimer = null;
@@ -85,7 +86,7 @@ export function createPreviewController({
     previewPortalPills.replaceChildren(frag);
   }
 
-  function createDetailRow(row) {
+  function createDetailRow(row, strings = {}) {
     const trDetail = document.createElement("tr");
     trDetail.className = "preview-detail-row";
     const td = document.createElement("td");
@@ -103,17 +104,17 @@ export function createPreviewController({
       grid.appendChild(line);
     };
 
-    addField("Role", row.jobTitle);
-    addField("Address", row.address);
-    addField("Contact", row.contact);
-    addField("Phone", row.phone);
-    addField("Portal", row.source);
+    addField(strings.detailRole || "Role", row.jobTitle);
+    addField(strings.detailAddress || "Address", row.address);
+    addField(strings.detailContact || "Contact", row.contact);
+    addField(strings.detailPhone || "Phone", row.phone);
+    addField(strings.detailPortal || "Portal", row.source);
 
     const web = row.website || row.link;
     if (web && /^https?:\/\//i.test(web)) {
       const line = document.createElement("div");
       const b = document.createElement("strong");
-      b.textContent = "Website: ";
+      b.textContent = `${strings.detailWebsite || "Website"}: `;
       const a = document.createElement("a");
       a.href = web;
       a.target = "_blank";
@@ -145,6 +146,10 @@ export function createPreviewController({
 
     renderPortalPills();
 
+    if (onFilterChange) {
+      onFilterChange({ total: rawData.length, filtered: filtered.length, isFiltering });
+    }
+
     if (rawData.length === 0 || filtered.length === 0) {
       const strings = (getStrings && getStrings()) || {};
       const emptyTitle = previewEmpty.querySelector(".empty-state-title");
@@ -168,6 +173,7 @@ export function createPreviewController({
       return;
     }
 
+    const strings = (getStrings && getStrings()) || {};
     const recent = filtered.slice(-PREVIEW_MAX_ROWS).reverse();
     const fragment = document.createDocumentFragment();
     recent.forEach((row, i) => {
@@ -175,16 +181,23 @@ export function createPreviewController({
       const isExpanded = expandedLeadKey === key;
 
       const tr = document.createElement("tr");
-      tr.className = "preview-row";
+      tr.className = `preview-row${isExpanded ? " expanded" : ""}`;
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      tr.setAttribute("aria-expanded", String(isExpanded));
 
       const tdNum = document.createElement("td");
       tdNum.textContent = String(filtered.length - i);
 
       const tdCompany = document.createElement("td");
       tdCompany.title = [row.company, row.jobTitle].filter(Boolean).join(" — ");
+      const chevronSpan = document.createElement("span");
+      chevronSpan.className = "preview-row-chevron";
+      chevronSpan.setAttribute("aria-hidden", "true");
+      chevronSpan.textContent = "▸";
       const companyNameSpan = document.createElement("span");
-      companyNameSpan.textContent = truncate(row.company || "\u2014", 20);
-      tdCompany.appendChild(companyNameSpan);
+      companyNameSpan.textContent = truncate(row.company || "\u2014", 19);
+      tdCompany.append(chevronSpan, companyNameSpan);
       if (row.jobTitle) {
         const sub = document.createElement("span");
         sub.className = "preview-job-sub";
@@ -202,29 +215,35 @@ export function createPreviewController({
       delBtn.type = "button";
       delBtn.className = "preview-delete-btn";
       delBtn.textContent = "×";
-      delBtn.title = "Remove lead";
-      delBtn.setAttribute("aria-label", `Remove ${row.company || row.email || "lead"}`);
+      delBtn.title = strings.previewRemoveLead || "Remove lead";
+      delBtn.setAttribute("aria-label", `${strings.previewRemoveLead || "Remove"} ${row.company || row.email || "lead"}`);
       delBtn.addEventListener("click", (e) => {
         if (e && typeof e.stopPropagation === "function") e.stopPropagation();
         if (onDeleteLead) onDeleteLead(row);
       });
       tdAction.appendChild(delBtn);
 
-      tr.addEventListener("click", () => {
+      const toggleRow = () => {
         expandedLeadKey = expandedLeadKey === key ? null : key;
         renderPreviewTable(rawData);
+      };
+      tr.addEventListener("click", toggleRow);
+      tr.addEventListener("keydown", (e) => {
+        if (e && (e.key === "Enter" || e.key === " ")) {
+          e.preventDefault();
+          toggleRow();
+        }
       });
 
       tr.append(tdNum, tdCompany, tdEmail, tdAction);
       fragment.appendChild(tr);
       if (isExpanded) {
-        fragment.appendChild(createDetailRow(row));
+        fragment.appendChild(createDetailRow(row, strings));
       }
     });
     previewTbody.replaceChildren(fragment);
 
     if (previewFooterNote) {
-      const strings = (getStrings && getStrings()) || {};
       if (isFiltering) {
         const tpl = strings.previewFilteredHint || "Showing {shown} matching leads ({total} total)";
         previewFooterNote.textContent = tpl

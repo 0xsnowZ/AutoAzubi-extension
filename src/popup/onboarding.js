@@ -4,11 +4,11 @@ export const PopupOnboarding = {
   checkAndShow() {
     chrome.storage.local.get(["onboardingDone"], (res) => {
       if (res.onboardingDone) return;
-      this._show();
+      this.show(300);
     });
   },
 
-  _show() {
+  show(delayMs = 0) {
     chrome.storage.local.get(["uiLang"], (res) => {
       const browserCode =
         (typeof navigator !== "undefined" && navigator.language && navigator.language.slice(0, 2).toLowerCase()) ||
@@ -19,6 +19,7 @@ export const PopupOnboarding = {
 
       const steps = [
         {
+          tabId: "tab-jobs",
           target: "#navigation-btns",
           title: getStr("onboardingStep1Title", "Step 1 — Open a Portal"),
           desc: getStr(
@@ -28,6 +29,7 @@ export const PopupOnboarding = {
           position: "bottom",
         },
         {
+          tabId: "tab-jobs",
           target: ".limit-pill",
           title: getStr("onboardingStep2Title", "Step 2 — Set Your Limit"),
           desc: getStr(
@@ -37,6 +39,7 @@ export const PopupOnboarding = {
           position: "bottom",
         },
         {
+          tabId: "tab-jobs",
           target: "#start-btn",
           title: getStr("onboardingStep3Title", "Step 3 — Start Extraction"),
           desc: getStr(
@@ -45,8 +48,22 @@ export const PopupOnboarding = {
           ),
           position: "top",
         },
+        {
+          tabId: "tab-jobs",
+          target: "#tab-gmaps",
+          title: getStr("onboardingStep4Title", "Step 4 — Maps & Multi-City Queue"),
+          desc: getStr(
+            "onboardingStep4Desc",
+            "Switch to Google Maps anytime to queue industries across multiple cities and extract business leads automatically."
+          ),
+          position: "bottom",
+        },
       ];
 
+      document.getElementById("onboarding-overlay")?.remove();
+      document.getElementById("onboarding-tooltip")?.remove();
+
+      const previouslyFocused = document.activeElement;
       let currentStep = 0;
 
       const overlay = document.createElement("div");
@@ -57,17 +74,34 @@ export const PopupOnboarding = {
       const tooltip = document.createElement("div");
       tooltip.id = "onboarding-tooltip";
       tooltip.className = "onboarding-tooltip";
+      tooltip.setAttribute("role", "dialog");
+      tooltip.setAttribute("aria-modal", "true");
       document.body.appendChild(tooltip);
 
+      function handleKeyDown(e) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          finishOnboarding();
+        }
+      }
+      document.addEventListener("keydown", handleKeyDown);
+
       function finishOnboarding() {
+        document.removeEventListener("keydown", handleKeyDown);
         document.querySelectorAll(".onboarding-highlight").forEach((el) => el.classList.remove("onboarding-highlight"));
         overlay.remove();
         tooltip.remove();
         chrome.storage.local.set({ onboardingDone: true });
+        if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+          previouslyFocused.focus();
+        }
       }
 
       function renderStep(idx) {
         const step = steps[idx];
+        if (step.tabId) {
+          document.getElementById(step.tabId)?.click();
+        }
         const targetEl = document.querySelector(step.target);
         if (!targetEl) {
           finishOnboarding();
@@ -80,15 +114,19 @@ export const PopupOnboarding = {
         const isLast = idx === steps.length - 1;
         tooltip.innerHTML = `
           <div class="onboarding-step-indicator">${idx + 1} / ${steps.length}</div>
-          <h3 class="onboarding-title">${step.title}</h3>
-          <p class="onboarding-desc">${step.desc}</p>
+          <h3 class="onboarding-title"></h3>
+          <p class="onboarding-desc"></p>
           <div class="onboarding-actions">
-            <button class="onboarding-skip" id="onboarding-skip">${getStr("onboardingSkip", "Skip")}</button>
-            <button class="onboarding-next" id="onboarding-next">${
-              isLast ? getStr("onboardingGotIt", "Got it!") : getStr("onboardingNext", "Next →")
-            }</button>
+            <button type="button" class="onboarding-skip" id="onboarding-skip"></button>
+            <button type="button" class="onboarding-next" id="onboarding-next"></button>
           </div>
         `;
+        tooltip.querySelector(".onboarding-title").textContent = step.title;
+        tooltip.querySelector(".onboarding-desc").textContent = step.desc;
+        const skipBtn = document.getElementById("onboarding-skip");
+        const nextBtn = document.getElementById("onboarding-next");
+        skipBtn.textContent = getStr("onboardingSkip", "Skip");
+        nextBtn.textContent = isLast ? getStr("onboardingGotIt", "Got it!") : getStr("onboardingNext", "Next →");
 
         targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
 
@@ -116,11 +154,11 @@ export const PopupOnboarding = {
           const left = Math.max(10, Math.min((popupW - tooltipW) / 2, popupW - tooltipW - 10));
           tooltip.style.top = top + "px";
           tooltip.style.left = left + "px";
-          tooltip.style.transform = "none";
+          nextBtn.focus();
         });
 
-        document.getElementById("onboarding-skip").onclick = finishOnboarding;
-        document.getElementById("onboarding-next").onclick = () => {
+        skipBtn.onclick = finishOnboarding;
+        nextBtn.onclick = () => {
           currentStep++;
           if (currentStep >= steps.length) {
             finishOnboarding();
@@ -130,8 +168,8 @@ export const PopupOnboarding = {
         };
       }
 
-      setTimeout(() => renderStep(0), 300);
+      if (delayMs > 0) setTimeout(() => renderStep(0), delayMs);
+      else renderStep(0);
     });
   },
 };
-

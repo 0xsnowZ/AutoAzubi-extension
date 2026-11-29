@@ -64,6 +64,8 @@ export async function bindPopup() {
   const gmapsKeyword = document.getElementById("gmaps-keyword");
   const gmapsCity = document.getElementById("gmaps-city");
   const gmapsSearchBtn = document.getElementById("gmaps-search-btn");
+  const gmapsLimitInput = document.getElementById("gmaps-limit-input");
+  const replayOnboardingBtn = document.getElementById("replay-onboarding-btn");
   const notifyCaptchaCheckbox = document.getElementById("notify-captcha");
   const notifyFinishCheckbox = document.getElementById("notify-finish");
   const autoExportCheckbox = document.getElementById("auto-export");
@@ -85,6 +87,78 @@ export async function bindPopup() {
   let currentTheme = "system";
   let lastMilestoneFired = 0;
   let xlsxLoadPromise = null;
+  let lastFilteredCount = 0;
+  let refreshPreviewOnLang = null;
+
+  function updateExportButtonCounts(scopedCount = lastFilteredCount) {
+    const dict = i18n[currentLang] || i18n.en || {};
+    const countSuffix = scopedCount > 0 ? ` (${scopedCount})` : "";
+    const excelLabelEl = downloadExcelBtn?.querySelector?.("[data-i18n='exportExcelBtn']");
+    if (excelLabelEl) {
+      excelLabelEl.innerText = `${dict.exportExcelBtn || "Excel"}${countSuffix}`;
+    }
+    const copyLabelEl = copyEmailsBtn?.querySelector?.("[data-i18n='copyEmailsBtn']");
+    if (copyLabelEl) {
+      copyLabelEl.innerText = `${dict.copyEmailsBtn || "Copy Emails"}${countSuffix}`;
+    }
+  }
+
+  function openConfirmModal({ title, desc, onConfirm }) {
+    const modal = document.getElementById("confirmModal");
+    if (!modal) {
+      if (onConfirm) onConfirm();
+      return;
+    }
+    const confirmBtn = document.getElementById("modalConfirm");
+    const cancelBtn = document.getElementById("modalCancel");
+    const modalTitle = modal.querySelector("h3");
+    const modalDesc = modal.querySelector("p");
+    const previouslyFocused = document.activeElement;
+
+    if (modalTitle && title) modalTitle.innerText = title;
+    if (modalDesc && desc) modalDesc.innerText = desc;
+
+    const closeModal = () => {
+      modal.classList.remove("show");
+      modal.setAttribute("aria-hidden", "true");
+      document.removeEventListener("keydown", handleEsc);
+      modal.removeEventListener("click", handleBackdrop);
+      if (previouslyFocused && typeof previouslyFocused.focus === "function") {
+        previouslyFocused.focus();
+      }
+    };
+
+    const handleEsc = (e) => {
+      if (e && e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+      }
+    };
+
+    const handleBackdrop = (e) => {
+      if (e && e.target === modal) {
+        closeModal();
+      }
+    };
+
+    modal.classList.add("show");
+    modal.setAttribute("aria-hidden", "false");
+    document.addEventListener("keydown", handleEsc);
+    modal.addEventListener("click", handleBackdrop);
+    if (cancelBtn && typeof cancelBtn.focus === "function") {
+      cancelBtn.focus();
+    }
+
+    if (confirmBtn) {
+      confirmBtn.onclick = () => {
+        closeModal();
+        if (onConfirm) onConfirm();
+      };
+    }
+    if (cancelBtn) {
+      cancelBtn.onclick = closeModal;
+    }
+  }
 
   const milestones = [10, 25, 50, 100, 200, 500, 1000];
 
@@ -258,6 +332,19 @@ export async function bindPopup() {
         el.innerHTML = i18n[lang][key];
       }
     });
+
+    document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-title");
+      if (i18n[lang][key]) {
+        el.title = i18n[lang][key];
+        if (el.hasAttribute("aria-label")) {
+          el.setAttribute("aria-label", i18n[lang][key]);
+        }
+      }
+    });
+
+    updateExportButtonCounts(lastFilteredCount);
+    if (refreshPreviewOnLang) refreshPreviewOnLang();
 
     if (settingsLangDropdown) settingsLangDropdown.value = lang;
     if (headerLangSelect) headerLangSelect.value = lang;
@@ -542,6 +629,10 @@ export async function bindPopup() {
     const rawVal = parseInt(limitInput.value);
     const newLimit = isNaN(rawVal) || rawVal < 1 ? 50 : rawVal;
 
+    if (gmapsLimitInput && gmapsLimitInput.value !== String(newLimit)) {
+      gmapsLimitInput.value = String(newLimit);
+    }
+
     chrome.storage.local.set({ targetLimit: newLimit });
     updateProgress();
 
@@ -630,7 +721,10 @@ export async function bindPopup() {
     const portalKey = activePortalLabel ? activePortalLabel.toLowerCase().replace(/[^a-z]/g, "") : "";
     if (result.targetLimit && !(portalKey && uiPrefs.portalLimits && uiPrefs.portalLimits[portalKey])) {
       limitInput.value = result.targetLimit;
+      if (gmapsLimitInput) gmapsLimitInput.value = String(result.targetLimit);
       updateProgress();
+    } else if (gmapsLimitInput) {
+      gmapsLimitInput.value = limitInput.value;
     }
 
     const startup = resolveStartupState(result, tab, activePortalLabel);
@@ -787,6 +881,10 @@ export async function bindPopup() {
     previewClearFilteredBtn: document.getElementById("preview-clear-filtered-btn"),
     sendMessageToTab,
     getStrings: () => i18n[currentLang],
+    onFilterChange: ({ filtered }) => {
+      lastFilteredCount = filtered;
+      updateExportButtonCounts(filtered);
+    },
     onDeleteLead: (targetLead) => {
       const targetKey = leadIdentityKey(targetLead);
       chrome.storage.local.get(["scrapedData"], (res) => {
@@ -806,11 +904,22 @@ export async function bindPopup() {
       chrome.storage.local.get(["scrapedData"], (res) => {
         const current = Array.isArray(res && res.scrapedData) ? res.scrapedData : [];
         const matched = new Set(filterPreviewLeads(current, { portal, query }));
-        const next = current.filter((item) => !matched.has(item));
-        syncLeadMutations(next, matched.size, "toastFilteredCleared");
+        if (matched.size === 0) return;
+        const descTpl =
+          i18n[currentLang]?.clearFilteredDesc ||
+          "Are you sure you want to delete all {count} matching lead(s) from this view?";
+        openConfirmModal({
+          title: i18n[currentLang]?.clearFilteredTitle || "Clear Matching Leads",
+          desc: descTpl.replace("{count}", String(matched.size)),
+          onConfirm: () => {
+            const next = current.filter((item) => !matched.has(item));
+            syncLeadMutations(next, matched.size, "toastFilteredCleared");
+          },
+        });
       });
     },
   });
+  refreshPreviewOnLang = () => updatePreviewFromStorage(true);
 
   // Wire all DOM & runtime event listeners synchronously before async init
   tabJobs.addEventListener("click", () => switchTab(tabJobs));
@@ -1002,48 +1111,44 @@ export async function bindPopup() {
     });
   });
 
+  if (replayOnboardingBtn) {
+    replayOnboardingBtn.addEventListener("click", () => {
+      PopupOnboarding.show(0);
+    });
+  }
+
   resetBtn.addEventListener("click", () => {
-    const modal = document.getElementById("confirmModal");
-    const confirmBtn = document.getElementById("modalConfirm");
-    const cancelBtn = document.getElementById("modalCancel");
-    const modalTitle = modal.querySelector("h3");
-    const modalDesc = modal.querySelector("p");
-
-    if (modalTitle) modalTitle.innerText = i18n[currentLang]["modalTitle"];
-    if (modalDesc) modalDesc.innerText = i18n[currentLang]["modalDesc"];
-
-    modal.classList.add("show");
-
-    confirmBtn.onclick = () => {
-      modal.classList.remove("show");
-      sendMessageToTab({ action: "reset" }, (response) => {
-        if (response && response.status === "reset") {
-          countDisplay.innerText = "0";
-          totalDisplay.innerText = "\u2014";
-          downloadExcelBtn.disabled = true;
-          if (copyEmailsBtn) copyEmailsBtn.disabled = true;
-          updateProgress();
-          updateUI("idle");
-          chrome.storage.local.set({ lastDisplayCount: 0 });
-          chrome.tabs.query({ active: true, currentWindow: true }).then(([currentActiveTab]) => {
-            chrome.runtime.sendMessage({ action: "badgeClear", tabId: currentActiveTab?.id });
-          });
-          showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
-          sendMessageToTab({ action: "countResults" }, (countResponse) => {
-            if (countResponse && countResponse.total !== undefined) {
-              totalDisplay.innerText = countResponse.total;
-              updateProgress();
-            }
-          });
-        } else if (!response) {
-          updateUI("error", "Error connecting to content script.");
-        }
-      });
-    };
-
-    cancelBtn.onclick = () => {
-      modal.classList.remove("show");
-    };
+    openConfirmModal({
+      title: i18n[currentLang]["modalTitle"],
+      desc: i18n[currentLang]["modalDesc"],
+      onConfirm: () => {
+        sendMessageToTab({ action: "reset" }, (response) => {
+          if (response && response.status === "reset") {
+            countDisplay.innerText = "0";
+            totalDisplay.innerText = "\u2014";
+            downloadExcelBtn.disabled = true;
+            if (copyEmailsBtn) copyEmailsBtn.disabled = true;
+            lastFilteredCount = 0;
+            updateExportButtonCounts(0);
+            updateProgress();
+            updateUI("idle");
+            chrome.storage.local.set({ lastDisplayCount: 0 });
+            chrome.tabs.query({ active: true, currentWindow: true }).then(([currentActiveTab]) => {
+              chrome.runtime.sendMessage({ action: "badgeClear", tabId: currentActiveTab?.id });
+            });
+            showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
+            sendMessageToTab({ action: "countResults" }, (countResponse) => {
+              if (countResponse && countResponse.total !== undefined) {
+                totalDisplay.innerText = countResponse.total;
+                updateProgress();
+              }
+            });
+          } else if (!response) {
+            updateUI("error", "Error connecting to content script.");
+          }
+        });
+      },
+    });
   });
 
   arbeitsagenturBtn.addEventListener("click", () => {
@@ -1075,9 +1180,15 @@ export async function bindPopup() {
     queueListEl: document.getElementById("gmaps-queue-list"),
     queueAddBtn: document.getElementById("gmaps-queue-add-btn"),
     queueRunBtn: document.getElementById("gmaps-queue-run-btn"),
+    queueStopBtn: document.getElementById("gmaps-queue-stop-btn"),
     queueClearBtn: document.getElementById("gmaps-queue-clear-btn"),
     queueStatusEl: document.getElementById("gmaps-queue-status"),
+    gmapsLimitInput,
     getLimit: () => parseInt(limitInput.value, 10) || 50,
+    onLimitChange: (val) => {
+      limitInput.value = String(val);
+      handleLimitUpdate();
+    },
     getSettings,
     toastContainer,
     getI18nString: (key) => i18n[currentLang][key],
@@ -1126,35 +1237,23 @@ export async function bindPopup() {
 
   if (clearHistoryBtn) {
     clearHistoryBtn.addEventListener("click", () => {
-      const modal = document.getElementById("confirmModal");
-      const confirmBtn = document.getElementById("modalConfirm");
-      const cancelBtn = document.getElementById("modalCancel");
-      const modalTitle = modal.querySelector("h3");
-      const modalDesc = modal.querySelector("p");
-
-      if (modalTitle) modalTitle.innerText = i18n[currentLang]["clearHistoryTitle"];
-      if (modalDesc) modalDesc.innerText = i18n[currentLang]["clearHistoryDesc"];
-
-      modal.classList.add("show");
-
-      confirmBtn.onclick = () => {
-        modal.classList.remove("show");
-        chrome.storage.local.set(
-          {
-            scrapingHistory: [],
-            sessionDatasets: {},
-            lifetimeStats: { totalLeads: 0, totalChecked: 0, sessionsCount: 0, portalStats: {} },
-          },
-          () => {
-            renderHistoryView();
-            showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
-          }
-        );
-      };
-
-      cancelBtn.onclick = () => {
-        modal.classList.remove("show");
-      };
+      openConfirmModal({
+        title: i18n[currentLang]["clearHistoryTitle"],
+        desc: i18n[currentLang]["clearHistoryDesc"],
+        onConfirm: () => {
+          chrome.storage.local.set(
+            {
+              scrapingHistory: [],
+              sessionDatasets: {},
+              lifetimeStats: { totalLeads: 0, totalChecked: 0, sessionsCount: 0, portalStats: {} },
+            },
+            () => {
+              renderHistoryView();
+              showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
+            }
+          );
+        },
+      });
     });
   }
 
@@ -1247,6 +1346,7 @@ export async function bindPopup() {
     const key = activePortalLabel.toLowerCase().replace(/[^a-z]/g, "");
     if (uiPrefs.portalLimits[key]) {
       limitInput.value = uiPrefs.portalLimits[key];
+      if (gmapsLimitInput) gmapsLimitInput.value = String(uiPrefs.portalLimits[key]);
       updateProgress();
     }
   }

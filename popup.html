@@ -135,7 +135,7 @@
             <!-- Confetti canvas (for completion celebration) -->
             <canvas id="confetti-canvas" class="confetti-canvas" width="130" height="130"></canvas>
           </div>
-          <button id="reset-btn" class="ring-reset-btn" title="Reset all data">
+          <button id="reset-btn" class="ring-reset-btn" title="Reset all data" aria-label="Reset all data" data-i18n-title="resetDataTitle">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
               stroke-linecap="round" stroke-linejoin="round">
               <polyline points="1 4 1 10 7 10"></polyline>
@@ -177,7 +177,7 @@
           <span class="limit-pill-label" data-i18n="targetLabel">Limit</span>
           <input type="number" id="fetch-limit" class="limit-pill-value" value="50" min="1" />
           <button id="limit-max-btn" class="limit-pill-max" title="Set to max available offers"
-            aria-label="Set limit to maximum" data-i18n="limitMax">MAX</button>
+            aria-label="Set limit to maximum" data-i18n="limitMax" data-i18n-title="limitMaxTitle">MAX</button>
         </div>
 
         <!-- Initial buttons -->
@@ -229,7 +229,7 @@
             <span data-i18n="exportExcelBtn">Excel</span>
           </button>
 
-          <button id="copy-emails-btn" disabled class="btn btn-copy" title="Copy all unique emails">
+          <button id="copy-emails-btn" disabled class="btn btn-copy" title="Copy all unique emails" data-i18n-title="copyEmailsTitle">
             <svg class="copy-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
               stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
@@ -437,6 +437,20 @@
               </select>
             </div>
 
+            <div class="setting-row">
+              <div class="setting-info">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                  <line x1="12" y1="17" x2="12.01" y2="17" />
+                </svg>
+                <span data-i18n="replayTourLabel">Quick Tour</span>
+              </div>
+              <button type="button" id="replay-onboarding-btn" class="btn btn-ghost setting-replay-btn"
+                data-i18n="replayTourBtn">Replay</button>
+            </div>
+
           </div>
         </details>
       </div>
@@ -476,8 +490,9 @@
           <div class="gmaps-field-body gmaps-autocomplete-wrap">
             <span class="gmaps-field-label" data-i18n="gmapsIndustryLabel">INDUSTRY</span>
             <input class="gmaps-field-input" type="text" id="gmaps-keyword" autocomplete="off"
+              role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gmaps-keyword-dropdown"
               placeholder="e.g. IT, Pflege, Restaurant..." data-i18n-placeholder="gmapsKwPlaceholder" />
-            <div id="gmaps-keyword-dropdown" class="gmaps-autocomplete-dropdown hidden"></div>
+            <div id="gmaps-keyword-dropdown" class="gmaps-autocomplete-dropdown hidden" role="listbox"></div>
           </div>
         </div>
         <div class="gmaps-field-divider"></div>
@@ -492,8 +507,9 @@
           <div class="gmaps-field-body gmaps-autocomplete-wrap">
             <span class="gmaps-field-label" data-i18n="gmapsCityLabel">CITY</span>
             <input class="gmaps-field-input" type="text" id="gmaps-city" autocomplete="off"
+              role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gmaps-city-dropdown"
               placeholder="e.g. Berlin, München..." data-i18n-placeholder="gmapsCityPlaceholder" />
-            <div id="gmaps-city-dropdown" class="gmaps-autocomplete-dropdown hidden"></div>
+            <div id="gmaps-city-dropdown" class="gmaps-autocomplete-dropdown hidden" role="listbox"></div>
           </div>
         </div>
       </div>
@@ -518,7 +534,15 @@
         <div class="gmaps-queue-actions">
           <button id="gmaps-queue-add-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="gmapsQueueAddBtn">+ Queue</button>
           <button id="gmaps-queue-run-btn" type="button" class="btn btn-primary btn-sm" data-i18n="gmapsQueueRunBtn" disabled>Run Queue</button>
+          <button id="gmaps-queue-stop-btn" type="button" class="btn btn-danger btn-sm hidden" data-i18n="stopBtn">Stop</button>
           <button id="gmaps-queue-clear-btn" type="button" class="btn btn-ghost btn-sm" data-i18n="gmapsQueueClearBtn" disabled>Clear</button>
+        </div>
+        <div class="gmaps-queue-meta">
+          <label for="gmaps-limit-input" class="gmaps-limit-label" data-i18n="gmapsPerCityLimitLabel">Per-city limit</label>
+          <div class="gmaps-limit-pill">
+            <input type="number" id="gmaps-limit-input" class="gmaps-limit-input" value="50" min="1" />
+            <span class="gmaps-limit-unit" data-i18n="leadsUnit">leads</span>
+          </div>
         </div>
         <div id="gmaps-queue-list" class="gmaps-queue-chips hidden"></div>
         <div id="gmaps-queue-status" class="gmaps-queue-status hidden"></div>
@@ -532,8 +556,7 @@
           <line x1="12" y1="8" x2="12" y2="12" />
           <line x1="12" y1="16" x2="12.01" y2="16" />
         </svg>
-        <span data-i18n-html="gmapsTip">After searching, switch to <strong>Job Portals</strong> and click <strong>Start
-            Extraction</strong>.</span>
+        <span data-i18n-html="gmapsTip"><strong>Search</strong> opens one tab (switch to <strong>Job Portals → Start</strong>), or use <strong>+ Queue → Run Queue</strong> to automate multiple cities.</span>
       </div>
     </div>
 
@@ -619,7 +642,8 @@
   </div><!-- /.shell -->
 
   <!-- ── Confirm Modal ───────────────────────────── -->
-  <div class="modal-overlay" id="confirmModal">
+  <div class="modal-overlay" id="confirmModal" role="dialog" aria-modal="true"
+    aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-desc" aria-hidden="true">
     <div class="modal">
       <div class="modal-icon-wrap">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -629,17 +653,17 @@
           <line x1="12" y1="17" x2="12.01" y2="17"></line>
         </svg>
       </div>
-      <h3 data-i18n="modalTitle">Clear Data</h3>
-      <p data-i18n="modalDesc">Are you sure you want to clear all scraped data? This action cannot be undone.</p>
+      <h3 id="confirm-modal-title" data-i18n="modalTitle">Clear Data</h3>
+      <p id="confirm-modal-desc" data-i18n="modalDesc">Are you sure you want to clear all scraped data? This action cannot be undone.</p>
       <div class="modal-actions">
-        <button id="modalCancel" class="btn btn-ghost" data-i18n="modalCancel">Cancel</button>
-        <button id="modalConfirm" class="btn btn-danger" data-i18n="modalConfirm">Clear All</button>
+        <button type="button" id="modalCancel" class="btn btn-ghost" data-i18n="modalCancel">Cancel</button>
+        <button type="button" id="modalConfirm" class="btn btn-danger" data-i18n="modalConfirm">Clear All</button>
       </div>
     </div>
   </div>
 
   <!-- Toast Container -->
-  <div id="toast-container" class="toast-container"></div>
+  <div id="toast-container" class="toast-container" role="status" aria-live="polite" aria-atomic="true"></div>
 
   <script src="dist/popup.js"></script>
 </body>

@@ -1,15 +1,31 @@
 import { showToast } from "./toast.js";
 
-export function showResumeBanner({ leadCount, portalName = "", strings, activePortalLabel }) {
+function insertGlobalBanner(banner) {
+  const tabsNav = document.querySelector(".tabs");
+  if (tabsNav && tabsNav.parentNode) {
+    tabsNav.parentNode.insertBefore(banner, tabsNav.nextSibling);
+    return;
+  }
+  const controls = document.querySelector(".controls");
+  if (controls && controls.parentNode) {
+    controls.parentNode.insertBefore(banner, controls);
+  }
+}
+
+export function showResumeBanner({ leadCount, portalName = "", strings = {} }) {
   const existing = document.getElementById("resume-banner");
   if (existing) existing.remove();
 
   const banner = document.createElement("div");
   banner.id = "resume-banner";
   banner.className = "resume-banner";
+  banner.setAttribute("role", "status");
+  const rawDesc = strings["resumeBannerDesc"] || "{count} leads saved. Navigate to portal and hit Start to resume.";
   const descText = portalName
-    ? `${portalName}: ${strings["resumeBannerDesc"].replace("{count}", leadCount)}`
-    : strings["resumeBannerDesc"].replace("{count}", leadCount);
+    ? `${portalName}: ${rawDesc.replace("{count}", leadCount)}`
+    : rawDesc.replace("{count}", leadCount);
+
+  const dismissLabel = strings["dismissBtn"] || "Dismiss";
 
   banner.innerHTML = `
     <div class="resume-banner-icon">
@@ -22,7 +38,7 @@ export function showResumeBanner({ leadCount, portalName = "", strings, activePo
       <strong class="resume-banner-title-el"></strong>
       <span class="resume-banner-desc-el"></span>
     </div>
-    <button class="resume-banner-dismiss" id="resume-banner-dismiss" title="Dismiss">
+    <button type="button" class="resume-banner-dismiss" id="resume-banner-dismiss" title="" aria-label="">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <line x1="18" y1="6" x2="6" y2="18"></line>
         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -30,33 +46,33 @@ export function showResumeBanner({ leadCount, portalName = "", strings, activePo
     </button>
   `;
 
-  banner.querySelector(".resume-banner-title-el").textContent = strings["resumeBannerTitle"];
+  banner.querySelector(".resume-banner-title-el").textContent = strings["resumeBannerTitle"] || "Previous Session Interrupted";
   banner.querySelector(".resume-banner-desc-el").textContent = descText;
+  const dismissBtn = banner.querySelector(".resume-banner-dismiss");
+  dismissBtn.title = dismissLabel;
+  dismissBtn.setAttribute("aria-label", dismissLabel);
 
-  const controls = document.querySelector(".controls");
-  if (controls) {
-    controls.parentNode.insertBefore(banner, controls);
-  }
+  insertGlobalBanner(banner);
 
-  document.getElementById("resume-banner-dismiss").addEventListener("click", () => {
+  // Dismiss only hides the notification banner without wiping recoverable pause flags.
+  dismissBtn.addEventListener("click", () => {
     banner.remove();
-    if (!portalName || portalName === activePortalLabel) {
-      chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
-    }
   });
 }
 
-export function showConflictBanner({ otherTabId, portalName = "", strings, updateUI, toastContainer }) {
+export function showConflictBanner({ otherTabId, portalName = "", strings = {}, updateUI, toastContainer }) {
   const existing = document.getElementById("conflict-banner");
   if (existing) existing.remove();
 
   const banner = document.createElement("div");
   banner.id = "conflict-banner";
   banner.className = "resume-banner conflict-banner";
+  banner.setAttribute("role", "alert");
   const portal = portalName || strings["unknownPortal"] || "another tab";
   const descText = (
     strings["conflictBannerDesc"] || "Extraction is active on {portal}. Switch to that tab or stop it to begin here."
   ).replace("{portal}", portal);
+  const dismissLabel = strings["dismissBtn"] || "Dismiss";
 
   banner.innerHTML = `
     <div class="resume-banner-icon">
@@ -80,7 +96,7 @@ export function showConflictBanner({ otherTabId, portalName = "", strings, updat
         </button>
       </div>
     </div>
-    <button class="resume-banner-dismiss" id="conflict-banner-dismiss" title="Dismiss">
+    <button type="button" class="resume-banner-dismiss" id="conflict-banner-dismiss" title="" aria-label="">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <line x1="18" y1="6" x2="6" y2="18"></line>
         <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -92,13 +108,13 @@ export function showConflictBanner({ otherTabId, portalName = "", strings, updat
   banner.querySelector(".conflict-banner-desc-el").textContent = descText;
   banner.querySelector(".conflict-switch-label-el").textContent = strings["conflictSwitchBtn"] || "Switch to Tab";
   banner.querySelector(".conflict-stop-label-el").textContent = strings["conflictStopBtn"] || "Stop Session";
+  const dismissBtn = banner.querySelector(".resume-banner-dismiss");
+  dismissBtn.title = dismissLabel;
+  dismissBtn.setAttribute("aria-label", dismissLabel);
 
-  const controls = document.querySelector(".controls");
-  if (controls) {
-    controls.parentNode.insertBefore(banner, controls);
-  }
+  insertGlobalBanner(banner);
 
-  document.getElementById("conflict-banner-dismiss")?.addEventListener("click", () => {
+  dismissBtn.addEventListener("click", () => {
     banner.remove();
   });
 
@@ -128,4 +144,3 @@ export function showConflictBanner({ otherTabId, portalName = "", strings, updat
     }
   });
 }
-

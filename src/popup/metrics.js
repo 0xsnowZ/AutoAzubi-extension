@@ -57,8 +57,8 @@ export const PopupMetrics = {
     const elapsedSec = (Date.now() - this._scrapeStartTime) / 1000;
     const elapsedMin = elapsedSec / 60;
 
-    if (this._scrapeSpeedEl && elapsedMin > 0.1) {
-      const speed = count / elapsedMin;
+    if (this._scrapeSpeedEl && elapsedSec >= 2 && count > 0) {
+      const speed = (count / elapsedSec) * 60;
       this._scrapeSpeedEl.textContent = speed.toFixed(1) + (this._getI18nString("metricsPerMin") || "/min");
     }
 

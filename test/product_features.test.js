@@ -17,6 +17,9 @@ import { BaseScraper } from "../src/core/base_scraper.js";
 import { ArbeitsagenturScraper } from "../src/scrapers/arbeitsagentur.js";
 import { createPreviewController, filterPreviewLeads } from "../src/popup/preview.js";
 import { PopupHistory } from "../src/popup/history.js";
+import { showResumeBanner } from "../src/popup/banners.js";
+import { showToast } from "../src/popup/toast.js";
+import { PopupGmaps } from "../src/popup/gmaps.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.join(__dirname, "fixtures");
@@ -302,6 +305,192 @@ test("Session History Snapshots - stores leads per sessionId and renders Excel r
     global.document = prevDoc;
     global.chrome = prevChrome;
     if (prevNav) Object.defineProperty(global, "navigator", prevNav);
+  }
+});
+
+test("UX Enhancements - keyboard preview expand, localized detail fields, global resume banner & toast stack cap", () => {
+  const popupDoc = parseHTML(fs.readFileSync(path.join(__dirname, "../popup.html"), "utf8")).document;
+  const prevDoc = global.document;
+  const prevChrome = global.chrome;
+  const prevRaf = global.requestAnimationFrame;
+
+  global.document = popupDoc;
+  global.requestAnimationFrame = () => {};
+  const storageSetCalls = [];
+  global.chrome = {
+    storage: {
+      local: {
+        set: (items) => storageSetCalls.push(items),
+      },
+    },
+  };
+
+  try {
+    // 1. Preview keyboard expand, localized detail labels & filter-change callback
+    const previewSection = popupDoc.getElementById("preview-section");
+    previewSection.open = true;
+    const tbody = popupDoc.getElementById("preview-tbody");
+    const filterEvents = [];
+
+    const controller = createPreviewController({
+      previewSection,
+      previewCount: popupDoc.getElementById("preview-count"),
+      previewTbody: tbody,
+      previewEmpty: popupDoc.getElementById("preview-empty"),
+      previewTableWrap: popupDoc.getElementById("preview-table-wrap"),
+      previewFooterNote: popupDoc.getElementById("preview-footer-note"),
+      previewToolbar: popupDoc.getElementById("preview-toolbar"),
+      previewSearch: popupDoc.getElementById("preview-search"),
+      previewPortalPills: popupDoc.getElementById("preview-portal-pills"),
+      previewClearFilteredBtn: popupDoc.getElementById("preview-clear-filtered-btn"),
+      sendMessageToTab: () => {},
+      getStrings: () => ({ detailRole: "Stelle", previewRemoveLead: "Lead entfernen" }),
+      onFilterChange: (meta) => filterEvents.push(meta),
+    });
+
+    controller.renderPreviewTable([
+      {
+        company: "Bau & Co KG",
+        jobTitle: "Elektroniker",
+        email: "azubi@bau-demo.de",
+        source: "Ausbildung.de",
+      },
+    ]);
+
+    assert.equal(filterEvents.length, 1);
+    assert.deepEqual(filterEvents[0], { total: 1, filtered: 1, isFiltering: false });
+
+    const row = tbody.querySelector("tr.preview-row");
+    assert.equal(row.getAttribute("role"), "button");
+    assert.equal(row.getAttribute("aria-expanded"), "false");
+    const keyEv = new popupDoc.defaultView.Event("keydown", { bubbles: true });
+    keyEv.key = "Enter";
+    row.dispatchEvent(keyEv);
+    const expandedRow = tbody.querySelector("tr.preview-row");
+    assert.equal(expandedRow.getAttribute("aria-expanded"), "true");
+    assert.ok(tbody.querySelector("tr.preview-detail-row").textContent.includes("Stelle:"));
+
+    // 2. Resume banner mounts right after .tabs (global across tabs) and dismiss preserves storage state
+    showResumeBanner({
+      leadCount: 12,
+      portalName: "Ausbildung.de",
+      strings: { dismissBtn: "Schließen", resumeBannerTitle: "Paused", resumeBannerDesc: "{count} leads" },
+    });
+    const banner = popupDoc.getElementById("resume-banner");
+    assert.ok(banner);
+    assert.equal(banner.previousElementSibling.classList.contains("tabs"), true);
+    assert.equal(popupDoc.getElementById("resume-banner-dismiss").getAttribute("aria-label"), "Schließen");
+    popupDoc.getElementById("resume-banner-dismiss").click();
+    assert.equal(popupDoc.getElementById("resume-banner"), null);
+    assert.equal(storageSetCalls.length, 0, "Dismissing banner must not wipe recoverable session flags");
+
+    // 3. Toast container caps simultaneous stack at 3 and includes close button
+    const toastContainer = popupDoc.getElementById("toast-container");
+    showToast(toastContainer, "First", "info", 5000);
+    showToast(toastContainer, "Second", "success", 5000);
+    showToast(toastContainer, "Third", "warning", 5000);
+    showToast(toastContainer, "Fourth", "error", 5000);
+    assert.equal(toastContainer.children.length, 3);
+    assert.ok(toastContainer.querySelector(".toast-close"));
+  } finally {
+    global.document = prevDoc;
+    global.chrome = prevChrome;
+    global.requestAnimationFrame = prevRaf;
+  }
+});
+
+test("GMaps UX - Stop Batch stops active queue without clearing chips and syncs per-city limit", async () => {
+  const popupDoc = parseHTML(fs.readFileSync(path.join(__dirname, "../popup.html"), "utf8")).document;
+  const prevDoc = global.document;
+  const prevChrome = global.chrome;
+  const prevRaf = global.requestAnimationFrame;
+
+  global.document = popupDoc;
+  global.requestAnimationFrame = () => {};
+
+  const sentMessages = [];
+  const limitUpdates = [];
+  const store = {
+    gmapsQueue: [
+      { keyword: "IT", city: "Berlin" },
+      { keyword: "IT", city: "München" },
+    ],
+    gmapsBatchState: {
+      active: true,
+      currentIndex: 0,
+      items: [
+        { keyword: "IT", city: "Berlin" },
+        { keyword: "IT", city: "München" },
+      ],
+    },
+  };
+
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const out = {};
+          for (const k of Array.isArray(keys) ? keys : [keys]) out[k] = store[k];
+          if (cb) cb(out);
+        },
+        set: (items, cb) => {
+          Object.assign(store, items);
+          if (cb) cb();
+        },
+      },
+    },
+    runtime: {
+      sendMessage: (msg) => {
+        sentMessages.push(msg);
+        return Promise.resolve();
+      },
+    },
+  };
+
+  try {
+    const runBtn = popupDoc.getElementById("gmaps-queue-run-btn");
+    const stopBtn = popupDoc.getElementById("gmaps-queue-stop-btn");
+    const limitInput = popupDoc.getElementById("gmaps-limit-input");
+    const queueList = popupDoc.getElementById("gmaps-queue-list");
+
+    PopupGmaps.init({
+      keywordInput: popupDoc.getElementById("gmaps-keyword"),
+      cityInput: popupDoc.getElementById("gmaps-city"),
+      keywordDropdown: popupDoc.getElementById("gmaps-keyword-dropdown"),
+      cityDropdown: popupDoc.getElementById("gmaps-city-dropdown"),
+      searchBtn: popupDoc.getElementById("gmaps-search-btn"),
+      queueListEl: queueList,
+      queueAddBtn: popupDoc.getElementById("gmaps-queue-add-btn"),
+      queueRunBtn: runBtn,
+      queueStopBtn: stopBtn,
+      queueClearBtn: popupDoc.getElementById("gmaps-queue-clear-btn"),
+      queueStatusEl: popupDoc.getElementById("gmaps-queue-status"),
+      gmapsLimitInput: limitInput,
+      getLimit: () => 50,
+      onLimitChange: (v) => limitUpdates.push(v),
+      getSettings: () => ({}),
+      toastContainer: popupDoc.getElementById("toast-container"),
+      getI18nString: (k) => k,
+    });
+
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(stopBtn.classList.contains("hidden"), false, "Stop button should show when batch is active");
+    assert.equal(runBtn.classList.contains("hidden"), true, "Run button should hide while batch runs");
+
+    stopBtn.click();
+    assert.ok(sentMessages.some((m) => m.action === "stopGmapsQueue"), "Stop must signal stopGmapsQueue");
+    assert.equal(store.gmapsQueue.length, 2, "Stop must preserve queued items");
+    assert.equal(queueList.children.length, 2, "Queued chips must remain visible after Stop");
+    assert.equal(stopBtn.classList.contains("hidden"), true);
+    assert.equal(runBtn.classList.contains("hidden"), false);
+
+    limitInput.value = "120";
+    limitInput.dispatchEvent(new popupDoc.defaultView.Event("change"));
+    assert.deepEqual(limitUpdates, [120]);
+  } finally {
+    global.document = prevDoc;
+    global.chrome = prevChrome;
+    global.requestAnimationFrame = prevRaf;
   }
 });
 
