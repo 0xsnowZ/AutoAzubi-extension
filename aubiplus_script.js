@@ -8,6 +8,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     this.seenUrls = new Set();
     this.currentPage = 1;
     this.currentPageUrl = "";
+    this._pageCompleted = false;
     this.emptyPageCount = 0;
     this.MAX_EMPTY_PAGES = 10;
     this.BATCH_SIZE = 5;
@@ -19,6 +20,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
   async reset() {
     this.currentPage = 1;
     this.currentPageUrl = "";
+    this._pageCompleted = false;
     this.seenUrls.clear();
     this.emptyPageCount = 0;
     await super.reset();
@@ -53,6 +55,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
   async onSessionRecovered(session) {
     this.currentPage = session.currentPage || 1;
     this.currentPageUrl = session.currentPageUrl || "";
+    this._pageCompleted = Boolean(session.pageCompleted);
     this.seenUrls = new Set(session.seenUrls || []);
     await super.onSessionRecovered(session);
   }
@@ -60,13 +63,14 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
   /**
    * Save session snapshot.
    */
-  async saveSession(extra = {}) {
+  async saveSession(extra = {}, includeData = true) {
     return super.saveSession({
       currentPage: this.currentPage,
       currentPageUrl: this.currentPageUrl || (typeof window !== "undefined" ? window.location.href : ""),
+      pageCompleted: this._pageCompleted,
       seenUrls: Array.from(this.seenUrls),
       ...extra,
-    });
+    }, includeData);
   }
 
   /**
@@ -103,14 +107,16 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     }
 
     let docToSearch = document;
+    let needsNextNavigation = false;
 
-    // If resuming from a later page, fetch that page's HTML to start docToSearch at the correct page
+    // If resuming from a later page, fetch that page's HTML cleanly without skipping unfinished mid-page cards
     if (this.currentPage > 1 && this.currentPageUrl && typeof fetchWithRetry === "function") {
       try {
         console.log(`[AubiPlus] Resuming at page ${this.currentPage}: ${this.currentPageUrl}`);
         const res = await fetchWithRetry(this.currentPageUrl);
         const text = await res.text();
         docToSearch = parseHtml(text);
+        needsNextNavigation = this._pageCompleted;
       } catch (e) {
         console.error("[AubiPlus] Error resuming at pageUrl, falling back to document:", e);
       }
@@ -119,7 +125,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     while (this.canContinue()) {
       if (!(await this.waitIfPaused())) return;
 
-      if (this.currentPage > 1) {
+      if (this.currentPage > 1 && needsNextNavigation) {
         let nextBtn =
           docToSearch.querySelector(
             'li.page-item:not(.disabled) a[rel="next"]'
@@ -163,11 +169,13 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
           const text = await res.text();
           docToSearch = parseHtml(text);
           this.currentPageUrl = nextUrl;
+          this._pageCompleted = false;
         } catch (e) {
           console.error("[AubiPlus] Error fetching next page", e);
           break;
         }
       }
+      needsNextNavigation = true;
 
       const cards = docToSearch.querySelectorAll(
         ".my-3.text-primary-dark.overflow-hidden.rounded-3"
@@ -177,8 +185,9 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
         break;
       }
 
-      // Collect card URLs
+      // Collect unseen card URLs without marking seen until batch finishes
       const cardUrls = [];
+      const queuedOnPage = new Set();
       for (let i = 0; i < cards.length; i++) {
         let linkElement =
           cards[i].querySelector("a.stretched-link") ||
@@ -195,8 +204,8 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
           "https://www.aubi-plus.de"
         );
 
-        if (!this.seenUrls.has(href)) {
-          this.seenUrls.add(href);
+        if (!this.seenUrls.has(href) && !queuedOnPage.has(href)) {
+          queuedOnPage.add(href);
           cardUrls.push(href);
         }
       }
@@ -209,19 +218,25 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
           );
           break;
         }
+        this._pageCompleted = true;
         this.currentPage++;
-        await this.saveSession();
+        await this.saveSession({}, false);
         continue;
       }
 
       this.emptyPageCount = 0;
 
-      // Process in parallel batches
-      for (let i = 0; i < cardUrls.length; i += this.BATCH_SIZE) {
+      // Process in parallel batches, clamping near targetLimit to prevent overshoot
+      for (let i = 0; i < cardUrls.length; ) {
         if (!this.canContinue()) break;
         if (!(await this.waitIfPaused())) return;
 
-        const batch = cardUrls.slice(i, i + this.BATCH_SIZE);
+        const remaining = Math.max(this.targetLimit - this.portalCount, 1);
+        const effectiveBatch = remaining <= this.BATCH_SIZE ? remaining : this.BATCH_SIZE;
+        const batch = cardUrls.slice(i, i + effectiveBatch);
+        i += batch.length;
+        this.processedHits += batch.length;
+
         const results = await Promise.allSettled(
           batch.map(async (href) => {
             try {
@@ -229,43 +244,15 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
               const text = await response.text();
               const doc = parseHtml(text);
 
-              // JSON-LD or DOM extraction
               const companyName =
-                (() => {
-                  const orgMatch = text.match(
-                    /"hiringOrganization"\s*:\s*\{[^}]*"name"\s*:\s*"([^"]+)"/
-                  );
-                  if (orgMatch) {
-                    return orgMatch[1].replace(
-                      /\\u[\da-fA-F]{4}/g,
-                      (m) => String.fromCharCode(parseInt(m.slice(2), 16))
-                    );
-                  }
-                  return extractCompanyFromDoc(doc);
-                })() ||
+                extractCompanyFromDoc(doc) ||
                 (() => {
                   const el = doc.querySelector(".fs-6.mb-0.lh-1");
                   return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
                 })();
 
               const address =
-                (() => {
-                  const street =
-                    (text.match(/"streetAddress"\s*:\s*"([^"]+)"/) || [])[1] || "";
-                  const postal =
-                    (text.match(/"postalCode"\s*:\s*"([^"]+)"/) || [])[1] || "";
-                  const locality =
-                    (text.match(/"addressLocality"\s*:\s*"([^"]+)"/) || [])[1] || "";
-                  if (street || postal || locality) {
-                    return [street, postal, locality]
-                      .filter(Boolean)
-                      .join(", ")
-                      .replace(/\\u[\da-fA-F]{4}/g, (m) =>
-                        String.fromCharCode(parseInt(m.slice(2), 16))
-                      );
-                  }
-                  return extractAddressFromDoc(doc);
-                })() ||
+                extractAddressFromDoc(doc) ||
                 (() => {
                   const icons = doc.querySelectorAll(".fa-location-dot");
                   for (let icon of icons) {
@@ -279,7 +266,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
                   return "";
                 })();
 
-              let email = extractEmailFromHtml(text);
+              let email = extractEmailFromHtml(text, "aubi-plus.de");
               const website = await resolveCompanyWebsite(doc, "aubi-plus.de");
               const phone =
                 (() => {
@@ -315,7 +302,10 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
           })
         );
 
-        // Process batch results
+        // Process batch results and mark completed URLs as seen
+        for (const href of batch) {
+          this.seenUrls.add(href);
+        }
         for (const result of results) {
           if (result.status !== "fulfilled" || !result.value) continue;
           if (!this.canContinue()) break;
@@ -336,7 +326,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
             continue;
           }
 
-          // Add lead without intermediate storage save (saved once per batch)
           this.addLead(
             {
               company: companyName,
@@ -352,17 +341,18 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
         }
 
         // Save once per batch
-        await this.saveSession();
+        await this.saveSession({}, false);
 
         // Anti-bot delay between batches
         await sleep(200);
       }
 
+      this._pageCompleted = true;
       this.currentPage++;
-      await this.saveSession();
+      await this.saveSession({}, false);
     }
 
-    this.finish({ totalChecked: this.seenUrls.size || this.portalCount });
+    await this.finish({ totalChecked: this.processedHits || this.seenUrls.size || this.portalCount });
   }
 }
 

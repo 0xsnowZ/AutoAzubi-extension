@@ -134,7 +134,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
 
       await this.saveSession();
       await StorageHelper.set("waitingForCaptcha", true);
-      safeSendMessage({ action: "progress", status: "waiting_captcha" });
+      safeSendMessage({ action: "progress", status: "waiting_captcha", tabId: this.tabId });
 
       // Repeating sound alert every 4 seconds
       let soundInterval = null;
@@ -251,13 +251,10 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
       }
     }
     if (!email && descContainer) {
-      email = extractEmailFromHtml(descContainer.innerHTML);
+      email = extractEmailFromHtml(descContainer.innerHTML, "arbeitsagentur.de");
     }
 
-    if (
-      email &&
-      !/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/.test(email)
-    ) {
+    if (email && !isValidEmail(email)) {
       email = "";
     }
 
@@ -273,12 +270,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
       const lines = html
         .split(/<br\s*\/?>/i)
         .map((l) =>
-          l
-            .trim()
-            .replace(/<.*?>/g, "")
-            .replace(/&amp;/g, "&")
-            .replace(/&nbsp;/g, " ")
-            .trim()
+          decodeHtmlEntities(l.trim().replace(/<.*?>/g, "")).trim()
         )
         .filter(Boolean);
 
@@ -461,13 +453,14 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
           }
         }
 
-        await sleepWithThrottle(150);
+        await sleepWithThrottle(150, this.tabId);
         this.currentCardIndex = i + 1;
+        this.processedHits = Math.max(this.processedHits, this.currentCardIndex);
 
         // Batch session persistence: save immediately if lead was added,
         // periodically every 5 cards, or at the end of the current batch
         if (leadAdded || (i + 1) % 5 === 0 || i === cards.length - 1) {
-          await this.saveSession();
+          await this.saveSession({}, false);
         }
       }
 
@@ -502,7 +495,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
       }
     }
 
-    this.finish({ totalChecked: this.currentCardIndex });
+    await this.finish({ totalChecked: this.currentCardIndex });
   }
 }
 

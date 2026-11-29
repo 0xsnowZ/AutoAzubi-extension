@@ -38,7 +38,7 @@
 
 | Portal | Data Extracted | Pagination |
 | --- | --- | --- |
-| [Arbeitsagentur.de](https://www.arbeitsagentur.de) | Company, email, phone, address, contact person, salutation | Manual navigation |
+| [Arbeitsagentur.de](https://www.arbeitsagentur.de) | Company, email, phone, address, contact person, salutation | Automatic ("Load more") |
 | [Ausbildung.de](https://www.ausbildung.de) | Company, email, address, listing URL | Automatic (`?page=N`) |
 | [Aubi-Plus.de](https://www.aubi-plus.de) | Company, email, phone, address | Automatic |
 | [Azubi.de](https://www.azubi.de) | Company, email, phone, address, listing URL | Automatic (`?page=N`) |
@@ -72,7 +72,7 @@
 3. Navigate to a search results page on the portal
 4. Set your **Extraction Limit** (default: 50)
 5. Click **Start Extraction**
-6. When finished, click **Export Data** to download your CSV
+6. When finished, click **Excel** to download your formatted `.xlsx` workbook (or **Copy Emails** for clipboard export)
 
 ### Per-Portal Usage
 
@@ -163,9 +163,9 @@
 
 ---
 
-## 📄 CSV Output
+## 📄 Export Output
 
-Exported files are named `autoazubi_leads_YYYY-MM-DD.csv` with the following schema:
+Exported workbooks are named `autoazubi_leads_YYYY-MM-DD.xlsx` with the following schema:
 
 | Column | Field | Source |
 | --- | --- | --- |

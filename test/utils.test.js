@@ -196,3 +196,83 @@ test("Utils - BaseScraper.start records activeTabId and stop clears activeTabId"
   assert.equal(savedStorage.activeTabId, null);
 });
 
+test("Utils - extractEmailFromHtml handles data-email words safely and filters portal noise", () => {
+  // Strategy 4 must not mangle 'at' or 'dot' inside normal email words
+  assert.equal(
+    utils.extractEmailFromHtml('<span data-email="beratung@stadt.de">Mail</span>'),
+    "beratung@stadt.de"
+  );
+  assert.equal(
+    utils.extractEmailFromHtml('<span data-email="contact@autohaus-dotcom.de">Mail</span>'),
+    "contact@autohaus-dotcom.de"
+  );
+  assert.equal(
+    utils.extractEmailFromHtml('<span data-mail="info at firma dot de">Mail</span>'),
+    "info@firma.de"
+  );
+  assert.equal(
+    utils.extractEmailFromHtml('<span data-email="info [at] firma [dot] de">Mail</span>'),
+    "info@firma.de"
+  );
+
+  // Strategy 9 skips HTML comments, noreply, example.com, and current portal host footer addresses
+  const htmlWithNoise = `
+    <!-- hidden noreply@company.de -->
+    <footer>Support: service@ausbildung.de | noreply@ausbildung.de | test@example.com</footer>
+    <div>Bewerbung: karriere@handwerk-berlin.de</div>
+  `;
+  assert.equal(
+    utils.extractEmailFromHtml(htmlWithNoise, "ausbildung.de"),
+    "karriere@handwerk-berlin.de"
+  );
+  assert.equal(
+    utils.extractEmailFromHtml('<footer>service@ausbildung.de</footer>', "ausbildung.de"),
+    ""
+  );
+});
+
+test("Utils - BaseScraper clears/rebuilds _seenEmails on start and includes tabId in broadcasts", async () => {
+  let savedStorage = {
+    scrapedData: [{ company: "Old", email: "old@test.de", source: "TestPortal" }],
+  };
+  const sentMessages = [];
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => cb(savedStorage),
+        set: (obj, cb) => {
+          savedStorage = { ...savedStorage, ...obj };
+          if (cb) cb();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete savedStorage[k]);
+          if (cb) cb();
+        },
+      },
+    },
+    runtime: {
+      sendMessage: (msg) => {
+        sentMessages.push(msg);
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const scraper = new utils.BaseScraper({ portalSource: "TestPortal" });
+  scraper.scrape = async () => {
+    scraper.sendProgress("Checking...");
+    await scraper.finish({ totalChecked: 12 });
+  };
+
+  // Start without reset: rebuilds _seenEmails from stored scrapedData
+  await scraper.start(10, false, 77);
+  assert.equal(scraper._seenEmails.has("old@test.de"), true);
+  assert.equal(sentMessages.find((m) => m.action === "progress")?.tabId, 77);
+  assert.equal(savedStorage.scrapingHistory[0].totalChecked, 12);
+
+  // Start with reset: clears _seenEmails
+  scraper.scrape = async () => {};
+  await scraper.start(10, true, 77);
+  assert.equal(scraper._seenEmails.size, 0);
+});
+

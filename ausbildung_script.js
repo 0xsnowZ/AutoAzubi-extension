@@ -30,9 +30,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
     doc.querySelectorAll('a[href*="/stellen/"]').forEach((a) => {
       const href = a.getAttribute("href");
       if (!href) return;
-      let url = href.startsWith("http")
-        ? href
-        : "https://www.ausbildung.de" + href;
+      let url = resolveHref(href, "https://www.ausbildung.de");
       url = url.split("?")[0]; // strip tracking query params
       // Ensure it's a specific job listing, not the directory root
       if (url.includes("/stellen/") && !url.endsWith("/stellen/")) {
@@ -70,19 +68,6 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
       }
     }
     return null;
-  }
-
-  /**
-   * Build URL for a specific pagination page.
-   */
-  buildPageUrl(baseUrl, page) {
-    const url = new URL(baseUrl);
-    if (page > 1) {
-      url.searchParams.set("page", page);
-    } else {
-      url.searchParams.delete("page");
-    }
-    return url.toString();
   }
 
   /**
@@ -274,7 +259,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
           const html = await response.text();
           const doc = parseHtml(html);
 
-          let email = extractEmailFromHtml(html);
+          let email = extractEmailFromHtml(html, "ausbildung.de");
           const website = await resolveCompanyWebsite(doc, "ausbildung.de");
 
           // Deep Email Lookup fallback if no direct email is in the job card
@@ -317,7 +302,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
             console.log(
               `[Ausbildung] ✓ (${this.portalCount}/${this.targetLimit}): ${company} <${email}>`
             );
-            await this.saveSession();
+            await this.saveSession({}, false);
           }
         } catch (err) {
           console.error(`[Ausbildung] Error processing ${jobUrl}:`, err);
@@ -347,10 +332,10 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
       }
 
       this.page++;
-      await this.saveSession();
+      await this.saveSession({}, false);
     }
 
-    this.finish({
+    await this.finish({
       early: this.dryPageCount >= this.MAX_DRY_PAGES,
       empty: this.emptyPageCount >= this.MAX_EMPTY_PAGES,
     });

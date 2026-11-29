@@ -28,27 +28,13 @@ var AzubiScraper = (typeof window !== "undefined" && window.AzubiScraper) || cla
       url = url.split("?")[0]; // strip query params
 
       if (
-        url.match(/azubi\.de\/ausbildungsplatz\/\d+[\w\-]+$/) ||
-        url.match(/azubi\.de\/berufsausbildung\/\d+[\w\-]+$/) ||
-        url.match(/azubi\.de\/stelle\/\d+[\w\-]+$/)
+        url.match(/azubi\.de\/(?:ausbildungsplatz|berufsausbildung|stelle)\/(?:\d+[\w\-]+|[\w\-]+\-\d+)$/) ||
+        url.match(/azubi\.de\/ausbildung\/stellenanzeige\/\d+[\w\-]*$/)
       ) {
         links.add(url);
       }
     });
     return Array.from(links);
-  }
-
-  /**
-   * Build URL for a specific pagination page.
-   */
-  buildPageUrl(baseUrl, page) {
-    const url = new URL(baseUrl);
-    if (page > 1) {
-      url.searchParams.set("page", page);
-    } else {
-      url.searchParams.delete("page");
-    }
-    return url.toString();
   }
 
   /**
@@ -182,7 +168,7 @@ var AzubiScraper = (typeof window !== "undefined" && window.AzubiScraper) || cla
           const html = await response.text();
           const doc = parseHtml(html);
 
-          let email = extractEmailFromHtml(html);
+          let email = extractEmailFromHtml(html, "azubi.de");
           const website = await resolveCompanyWebsite(doc, "azubi.de");
 
           // Deep Email Lookup fallback
@@ -197,30 +183,6 @@ var AzubiScraper = (typeof window !== "undefined" && window.AzubiScraper) || cla
 
           const phone = extractPhoneFromHtml(html);
           let company = extractCompanyFromDoc(doc);
-
-          // Azubi.de fallback: try specific selectors
-          if (!company) {
-            const azubiSelectors = [
-              "h2.company-header",
-              ".company-header a",
-              ".company-header",
-              "[data-company]",
-              ".listing-company",
-              ".job-company",
-              ".company a",
-              ".company",
-            ];
-            for (const sel of azubiSelectors) {
-              const el = doc.querySelector(sel);
-              if (el) {
-                const text = el.textContent.trim();
-                if (text && text.length < 120) {
-                  company = text;
-                  break;
-                }
-              }
-            }
-          }
 
           // Final fallback: use job title
           if (!company) {
@@ -254,7 +216,7 @@ var AzubiScraper = (typeof window !== "undefined" && window.AzubiScraper) || cla
               `[Azubi] Extracted (${this.portalCount}/${this.targetLimit}):`,
               { company, email, address, phone }
             );
-            await this.saveSession();
+            await this.saveSession({}, false);
           }
         } catch (err) {
           console.error("[Azubi] Error fetching:", jobUrl, err);
@@ -263,17 +225,17 @@ var AzubiScraper = (typeof window !== "undefined" && window.AzubiScraper) || cla
         await sleep(300); // Anti-bot jitter
 
         if (this.processedLinks.size % 5 === 0) {
-          await this.saveSession();
+          await this.saveSession({}, false);
         }
       }
 
       if (this.canContinue()) {
         this.page++;
-        await this.saveSession();
+        await this.saveSession({}, false);
       }
     }
 
-    this.finish();
+    await this.finish();
   }
 }
 

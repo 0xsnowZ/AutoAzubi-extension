@@ -99,15 +99,10 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         // Handle Ortsauswahl (City Selection redirect)
         const ortsLink = doc.querySelector('a[href*="zvo_ok=1"]');
         if (ortsLink && !doc.querySelector(".sttrefferanz")) {
-          let redirectUrl = ortsLink
-            .getAttribute("href")
-            .replace(/&amp;/g, "&");
-          if (!redirectUrl.startsWith("http")) {
-            redirectUrl =
-              "https://www.dasoertliche.de" +
-              (redirectUrl.startsWith("/") ? "" : "/") +
-              redirectUrl;
-          }
+          const redirectUrl = resolveHref(
+            decodeHtmlEntities(ortsLink.getAttribute("href")),
+            "https://www.dasoertliche.de"
+          );
           response = await chrome.runtime.sendMessage({
             action: "fetch_text",
             url: redirectUrl,
@@ -254,13 +249,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         : "";
 
       if (href) {
-        let detailUrl = href;
-        if (!detailUrl.startsWith("http")) {
-          detailUrl =
-            "https://www.dasoertliche.de" +
-            (detailUrl.startsWith("/") ? "" : "/") +
-            detailUrl;
-        }
+        const detailUrl = resolveHref(href, "https://www.dasoertliche.de");
 
         this.processedHits++;
         this.sendProgress(
@@ -269,7 +258,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         await sleep(Math.random() * 80 + 20);
 
         // Try extracting email directly from list-page hit HTML
-        let email = extractEmailFromHtml(hit.innerHTML);
+        let email = extractEmailFromHtml(hit.innerHTML, "dasoertliche.de");
         let websiteUrl = "";
 
         // If no email on list page, fetch the detail page
@@ -280,7 +269,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
           });
           if (detailResp && detailResp.success) {
             const rawHtml = detailResp.text;
-            email = extractEmailFromHtml(rawHtml);
+            email = extractEmailFromHtml(rawHtml, "dasoertliche.de");
             websiteUrl = this.extractWebsiteUrl(rawHtml);
 
             if (!email && websiteUrl) {
@@ -324,6 +313,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
     if (!keyword || !city) {
       safeSendMessage({
         action: "error",
+        tabId: this.tabId,
         message:
           "Could not detect keyword and city. Please search using the popup's Google Maps tab.",
       });
@@ -363,14 +353,10 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       // Handle city disambiguation redirect
       const ortsLink = doc.querySelector('a[href*="zvo_ok=1"]');
       if (ortsLink && !doc.querySelector(".hit")) {
-        let redirectUrl = ortsLink.getAttribute("href").replace(/&amp;/g, "&");
-        if (!redirectUrl.startsWith("http")) {
-          redirectUrl =
-            "https://www.dasoertliche.de" +
-            (redirectUrl.startsWith("/") ? "" : "/") +
-            redirectUrl;
-        }
-        this.currentPageUrl = redirectUrl;
+        this.currentPageUrl = resolveHref(
+          decodeHtmlEntities(ortsLink.getAttribute("href")),
+          "https://www.dasoertliche.de"
+        );
         continue;
       }
 
@@ -387,7 +373,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         if (this.isPaused) {
           this.currentHitStartIndex = i;
           pausedMidPage = true;
-          await this.saveSession();
+          await this.saveSession({}, false);
           break;
         }
 
@@ -408,7 +394,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
           })
         );
 
-        await this.saveSession();
+        await this.saveSession({}, false);
       }
 
       if (!this.canContinue()) break;
@@ -424,14 +410,10 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         );
 
       if (nextPageLink) {
-        let nextHref = nextPageLink.getAttribute("href").replace(/&amp;/g, "&");
-        if (!nextHref.startsWith("http")) {
-          nextHref =
-            "https://www.dasoertliche.de" +
-            (nextHref.startsWith("/") ? "" : "/") +
-            nextHref;
-        }
-        this.currentPageUrl = nextHref;
+        this.currentPageUrl = resolveHref(
+          decodeHtmlEntities(nextPageLink.getAttribute("href")),
+          "https://www.dasoertliche.de"
+        );
       } else {
         this.currentPageUrl = null;
       }
@@ -439,7 +421,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       await sleep(200);
     }
 
-    this.finish();
+    await this.finish();
   }
 }
 

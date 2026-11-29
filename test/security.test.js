@@ -1,6 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { isForbiddenHost } = require("../background.js");
+const {
+  isForbiddenHost,
+  isUrlAllowed,
+  validateExternalCrawlUrl,
+  fetchWithSafeRedirects,
+} = require("../background.js");
 
 test("Security - isForbiddenHost blocks loopback, private IPs and non-standard host formats", () => {
   // Loopback (IPv4 127.0.0.0/8)
@@ -49,4 +54,61 @@ test("Security - isForbiddenHost blocks loopback, private IPs and non-standard h
   assert.equal(isForbiddenHost("1.1.1.1"), false);
   assert.equal(isForbiddenHost("172.15.0.1"), false); // public range outside 172.16-31
   assert.equal(isForbiddenHost("172.32.0.1"), false); // public range outside 172.16-31
+
+  // IPv4-mapped IPv6 & normalized hex forms
+  assert.equal(isForbiddenHost(new URL("http://[::ffff:127.0.0.1]").hostname), true);
+  assert.equal(isForbiddenHost(new URL("http://[::ffff:169.254.169.254]").hostname), true);
+  assert.equal(isForbiddenHost("[0:0:0:0:0:ffff:192.168.1.1]"), true);
+  assert.equal(isForbiddenHost(new URL("http://[::ffff:8.8.8.8]").hostname), false);
+
+  // CGNAT (100.64.0.0/10), multicast, and hex integer IPs
+  assert.equal(isForbiddenHost("100.64.0.1"), true);
+  assert.equal(isForbiddenHost("100.127.255.254"), true);
+  assert.equal(isForbiddenHost("100.128.0.1"), false);
+  assert.equal(isForbiddenHost("224.0.0.1"), true);
+  assert.equal(isForbiddenHost("ff02::1"), true);
+  assert.equal(isForbiddenHost("0x7f000001"), true);
+});
+
+test("Security - isUrlAllowed and validateExternalCrawlUrl enforce protocols and hosts", () => {
+  assert.equal(isUrlAllowed("https://www.arbeitsagentur.de/jobsuche"), true);
+  assert.equal(isUrlAllowed("ftp://arbeitsagentur.de/file"), false);
+  assert.equal(isUrlAllowed("javascript:alert(1)"), false);
+
+  assert.equal(validateExternalCrawlUrl("https://example-company.de/impressum").valid, true);
+  assert.equal(validateExternalCrawlUrl("file:///etc/passwd").valid, false);
+  assert.equal(validateExternalCrawlUrl("http://[::ffff:127.0.0.1]/admin").valid, false);
+});
+
+test("Security - fetchWithSafeRedirects blocks redirects to forbidden internal hosts", async () => {
+  const originalFetch = global.fetch;
+  try {
+    global.fetch = async () => ({
+      status: 302,
+      headers: { get: (name) => (name.toLowerCase() === "location" ? "http://[::ffff:169.254.169.254]/latest" : null) },
+    });
+
+    await assert.rejects(
+      () => fetchWithSafeRedirects("https://public-site.de/impressum", {}, validateExternalCrawlUrl),
+      /Internal or private network URLs are prohibited/
+    );
+
+    let callCount = 0;
+    global.fetch = async (url) => {
+      callCount++;
+      if (url === "https://public-site.de/start") {
+        return {
+          status: 301,
+          headers: { get: (name) => (name.toLowerCase() === "location" ? "/impressum" : null) },
+        };
+      }
+      return { status: 200, ok: true, headers: { get: () => null }, text: async () => "ok" };
+    };
+
+    const res = await fetchWithSafeRedirects("https://public-site.de/start", {}, validateExternalCrawlUrl);
+    assert.equal(res.status, 200);
+    assert.equal(callCount, 2);
+  } finally {
+    global.fetch = originalFetch;
+  }
 });

@@ -34,7 +34,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["captcha.mp3", "finished.mp3", "icons/*", "xlsx.mini.min.js", "popup_csv.js"],
+      "resources": ["captcha.mp3", "finished.mp3", "icons/*"],
       "matches": [
         "*://*.arbeitsagentur.de/*",
         "*://*.aubi-plus.de/*",

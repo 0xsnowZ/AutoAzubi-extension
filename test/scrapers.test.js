@@ -220,6 +220,22 @@ test("AzubiScraper - extracts job cards, company fallbacks, and cleans titles", 
   title = title.replace(/\s*[|–—-]\s*(azubi\.de|azubi).*$/i, "").trim();
   assert.equal(title, "Industriemechaniker (m/w/d)");
 
+  // Test AzubiScraper link matcher across slug variants
+  const mockSearchDoc = {
+    querySelectorAll: () => [
+      { getAttribute: () => "/ausbildungsplatz" },
+      { getAttribute: () => "/ausbildungsplatz/12345-kaufmann" },
+      { getAttribute: () => "/ausbildungsplatz/kaufmann-12345" },
+      { getAttribute: () => "/ausbildung/stellenanzeige/789" },
+    ],
+  };
+  const extractedLinks = scraper.extractJobLinksFromDoc(mockSearchDoc);
+  assert.deepEqual(extractedLinks, [
+    "https://www.azubi.de/ausbildungsplatz/12345-kaufmann",
+    "https://www.azubi.de/ausbildungsplatz/kaufmann-12345",
+    "https://www.azubi.de/ausbildung/stellenanzeige/789",
+  ]);
+
   // Test Azubi.de DOM selector fallback
   const mockDoc = {
     querySelectorAll: () => [],

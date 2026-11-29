@@ -1,4 +1,6 @@
 .offline-markdown-preview/
 .DS_Store
 node_modules/
+dist/
+graphify-out/
 *.log

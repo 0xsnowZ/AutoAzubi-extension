@@ -1,9 +1,103 @@
+// ── Pure State Helpers (exported for Node unit tests) ────────────────────────────
+
+const POPUP_STORAGE_KEYS = [
+  "notifyCaptcha",
+  "notifyFinish",
+  "autoExport",
+  "deepEmailLookup",
+  "scrapedData",
+  "isScraping",
+  "isPaused",
+  "activeTabId",
+  "targetLimit",
+  "scrapeStartTime",
+  "finalElapsed",
+  "finalSpeed",
+  "lastDisplayCount",
+  "activePortal",
+];
+
+function isUrlValid(url) {
+  if (!url) return false;
+  return (
+    url.includes("arbeitsagentur.de") ||
+    url.includes("ausbildung.de") ||
+    url.includes("aubi-plus.de") ||
+    url.includes("azubi.de") ||
+    (url.includes("google.") && url.includes("map")) ||
+    url.includes("dasoertliche.de")
+  );
+}
+
+function resolveDeepEmailSetting(storedPref, hasPermission) {
+  return Boolean(hasPermission && storedPref !== false);
+}
+
+function resolveRestoredCount(lastDisplayCount, scrapedData) {
+  if (lastDisplayCount !== undefined && lastDisplayCount !== null) {
+    return lastDisplayCount;
+  }
+  return Array.isArray(scrapedData) ? scrapedData.length : 0;
+}
+
+function computeProgressPercent(currentCount, rawLimit) {
+  const current = parseInt(currentCount, 10) || 0;
+  const parsedLimit = parseInt(rawLimit, 10);
+  const target = parsedLimit > 0 ? parsedLimit : 1;
+  return Math.min(Math.max((current / target) * 100, 0), 100);
+}
+
+function clampLimitWithTotal(currentLimitRaw, totalRaw) {
+  const current = parseInt(currentLimitRaw, 10) || 50;
+  const total = parseInt(totalRaw, 10);
+  return total > 0 ? Math.min(current, total) : current;
+}
+
+function resolveStartupState(result, currentTab, currentPortalLabel) {
+  if (!result || !result.isScraping) {
+    return {
+      mode: result && result.scrapedData && result.scrapedData.length > 0 ? "finished" : "idle",
+    };
+  }
+  const isDifferentTab = Boolean(
+    result.activeTabId &&
+      currentTab &&
+      currentTab.id &&
+      result.activeTabId !== currentTab.id
+  );
+  const isSamePortal =
+    !result.activePortal ||
+    !currentPortalLabel ||
+    result.activePortal === currentPortalLabel;
+
+  if (isDifferentTab) {
+    return {
+      mode: "check_other_tab",
+      otherTabId: result.activeTabId,
+      activePortal: result.activePortal,
+    };
+  }
+  if (isSamePortal) {
+    return { mode: "query_active_tab" };
+  }
+  return {
+    mode: "conflict",
+    otherTabId: result.activeTabId,
+    activePortal: result.activePortal,
+  };
+}
+
+if (typeof document !== "undefined") {
 document.addEventListener("DOMContentLoaded", async () => {
   // ── Aliases for extracted modules ──────────────────────────────────────────
   const i18n = window.AutoAzubiI18n;
 
-  // Reusable element for decoding HTML entities (avoids creating per-tick)
-  const _decodeEl = document.createElement("textarea");
+  function decodeEntityString(str) {
+    if (!str) return "";
+    if (typeof window._decodeEntities === "function") return window._decodeEntities(str);
+    if (typeof decodeHtmlEntities === "function") return decodeHtmlEntities(str);
+    return str;
+  }
 
   // View Elements
   const mainView = document.getElementById("main-view");
@@ -99,7 +193,19 @@ document.addEventListener("DOMContentLoaded", async () => {
   const statusCard = document.getElementById("status-card");
   const pulseDot = document.getElementById("pulse-dot");
   const activeSiteBadge = document.getElementById("active-site-badge");
+  const ringIdleState = document.getElementById("ring-idle-state");
+  const counterLabel = countDisplay?.parentElement?.querySelector(".counter-label");
+  const maxBtn = document.getElementById("limit-max-btn");
+  const previewSection = document.getElementById("preview-section");
+  let tab = null;
+  let uiPrefs = {};
   let activePortalLabel = "";
+  let _xlsxLoadPromise = null;
+  let _lastPreviewUpdate = 0;
+  let _previewThrottleTimer = null;
+  let _lastRenderedLength = -1;
+  let _lastRenderedFirstEmail = null;
+  const PREVIEW_MAX_ROWS = 6;
 
   // Metrics elements (Group 6)
   const metricsRow = document.getElementById("metrics-row");
@@ -124,20 +230,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   function updateProgress() {
-    let current = parseInt(countDisplay.innerText) || 0;
-    let target = limitInput.value ? parseInt(limitInput.value) : 1;
-    let percent = Math.min((current / target) * 100, 100);
+    const percent = computeProgressPercent(countDisplay.innerText, limitInput.value);
 
     if (progressRing) {
       const circumference = 364.42; // 2 * pi * 58
       const offset = circumference - (percent / 100) * circumference;
       progressRing.style.strokeDashoffset = offset;
-    }
-    // Compact the counter font when numbers are long
-    const counterBlock = countDisplay.closest(".counter-block");
-    if (counterBlock) {
-      const totalLen = (totalDisplay.innerText || "").length;
-      counterBlock.classList.toggle("compact", totalLen >= 4);
     }
   }
 
@@ -216,7 +314,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         test: (u) => u.includes("azubi.de"),
       },
       {
-        id: "gmaps-btn",
+        id: null,
         label: "Google Maps",
         test: (u) =>
           u.includes("google.com/maps") ||
@@ -226,7 +324,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     ];
     let matched = null;
     map.forEach(({ id, label, test }) => {
-      const btn = document.getElementById(id);
+      const btn = id ? document.getElementById(id) : null;
       if (url && test(url)) {
         if (btn) btn.classList.add("portal-active");
         matched = label;
@@ -399,128 +497,159 @@ document.addEventListener("DOMContentLoaded", async () => {
     settingsThemeDropdown.addEventListener("change", (e) => applyTheme(e.target.value));
   }
 
-  // 1. Load language preference (defaults to browser language) and show scraper directly
-  chrome.storage.local.get(["uiLang", "uiTheme"], (res) => {
-    const initialLang = res.uiLang || getDefaultBrowserLanguage();
+  // 1. Startup loader (runs after all DOM refs and event listeners are bound)
+  async function initPopup() {
+    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    activePortalLabel = detectActivePortal(tab ? tab.url : "");
+
+    uiPrefs = await new Promise((resolve) => {
+      chrome.storage.local.get(["uiLang", "uiTheme", "portalLimits"], resolve);
+    });
+    const initialLang = uiPrefs.uiLang || getDefaultBrowserLanguage();
     applyLanguage(initialLang);
-    applyTheme(res.uiTheme || "system");
-    loadState();
-  });
+    applyTheme(uiPrefs.uiTheme || "system");
+
+    if (activePortalLabel && uiPrefs.portalLimits) {
+      const key = activePortalLabel.toLowerCase().replace(/[^a-z]/g, "");
+      if (uiPrefs.portalLimits[key]) {
+        limitInput.value = uiPrefs.portalLimits[key];
+        updateProgress();
+      }
+    }
+
+    await loadState();
+    updatePreviewFromStorage(true);
+    PopupOnboarding.checkAndShow();
+  }
+
+  function refreshCurrentTabOffers() {
+    if (!tab || !tab.id || !isUrlValid(tab.url)) return;
+    sendMessageToTab({ action: "getInitialInfo" }, (response) => {
+      if (!response) return;
+      if (response.total !== undefined && response.total !== null) {
+        totalDisplay.innerText = response.total;
+        updateProgress();
+      }
+      if (response.scrapedCount !== undefined) {
+        countDisplay.innerText = response.scrapedCount;
+        updateProgress();
+      }
+      if (response.isScraping) {
+        updateUI(response.isPaused ? "paused" : "running");
+      } else if (response.scrapedCount > 0) {
+        updateUI("finished");
+      } else {
+        updateUI("idle");
+      }
+
+      if (
+        (response.total === undefined || response.total === null) &&
+        !response.isScraping
+      ) {
+        sendMessageToTab({ action: "countResults" }, (countResponse) => {
+          if (countResponse && countResponse.total !== undefined) {
+            totalDisplay.innerText = countResponse.total;
+            limitInput.value = clampLimitWithTotal(limitInput.value, countResponse.total);
+            updateProgress();
+          }
+        });
+      }
+    });
+  }
 
   // 2. Main Scraper Logic
-  function loadState() {
-    chrome.storage.local.get(
-      [
-        "notifyCaptcha",
-        "notifyFinish",
-        "autoExport",
-        "deepEmailLookup",
-        "scrapedData",
-        "isScraping",
-        "isPaused",
-        "targetLimit",
-        "scrapeStartTime",
-        "finalElapsed",
-        "finalSpeed",
-        "lastDisplayCount",
-        "activePortal",
-      ],
-      (result) => {
-        // Dismiss skeleton loader after data is ready
-        const skeleton = document.getElementById("status-skeleton");
-        if (skeleton) {
-          skeleton.style.transition = "opacity 0.2s ease";
-          skeleton.style.opacity = "0";
-          setTimeout(() => skeleton.remove(), 200);
-        }
+  async function loadState() {
+    const result = await new Promise((resolve) => {
+      chrome.storage.local.get(POPUP_STORAGE_KEYS, resolve);
+    });
 
-        notifyCaptchaCheckbox.checked = result.notifyCaptcha === true;
-        notifyFinishCheckbox.checked = result.notifyFinish !== false;
-        if (autoExportCheckbox) {
-          autoExportCheckbox.checked = result.autoExport === true;
-        }
-        if (deepEmailLookupCheckbox) {
-          if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.contains) {
-            chrome.permissions.contains(
-              { origins: ["http://*/*", "https://*/*"] },
-              (hasPerm) => {
-                const storedPref = result.deepEmailLookup !== false;
-                deepEmailLookupCheckbox.checked = hasPerm && storedPref;
-                if (!hasPerm && result.deepEmailLookup) {
-                  chrome.storage.local.set({ deepEmailLookup: false });
-                }
-              }
-            );
-          } else {
-            deepEmailLookupCheckbox.checked = result.deepEmailLookup === true;
-          }
-        }
+    // Dismiss skeleton loader after data is ready
+    const skeleton = document.getElementById("status-skeleton");
+    if (skeleton) {
+      skeleton.style.transition = "opacity 0.2s ease";
+      skeleton.style.opacity = "0";
+      setTimeout(() => skeleton.remove(), 200);
+    }
 
-        if (result.scrapedData) {
-          // Use saved display count (portal count) if available, otherwise fall back to storage length
-          const restoredCount = result.lastDisplayCount || result.scrapedData.length;
-          countDisplay.innerText = restoredCount;
-          downloadExcelBtn.disabled = result.scrapedData.length === 0;
-          if (copyEmailsBtn) copyEmailsBtn.disabled = result.scrapedData.length === 0;
-          updateProgress();
+    notifyCaptchaCheckbox.checked = result.notifyCaptcha === true;
+    notifyFinishCheckbox.checked = result.notifyFinish !== false;
+    if (autoExportCheckbox) {
+      autoExportCheckbox.checked = result.autoExport === true;
+    }
+
+    if (deepEmailLookupCheckbox) {
+      if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.contains) {
+        const hasPerm = await new Promise((resolve) => {
+          chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] }, resolve);
+        });
+        const resolvedDeep = resolveDeepEmailSetting(result.deepEmailLookup, hasPerm);
+        deepEmailLookupCheckbox.checked = resolvedDeep;
+        if (!hasPerm && result.deepEmailLookup) {
+          chrome.storage.local.set({ deepEmailLookup: false });
         }
+      } else {
+        deepEmailLookupCheckbox.checked = result.deepEmailLookup === true;
+      }
+    }
 
-        if (result.targetLimit) {
-          limitInput.value = result.targetLimit;
-        }
+    if (result.scrapedData) {
+      const restoredCount = resolveRestoredCount(result.lastDisplayCount, result.scrapedData);
+      countDisplay.innerText = restoredCount;
+      downloadExcelBtn.disabled = result.scrapedData.length === 0;
+      if (copyEmailsBtn) copyEmailsBtn.disabled = result.scrapedData.length === 0;
+      updateProgress();
+    }
 
-        if (result.isScraping) {
-          const isDifferentTab = result.activeTabId && tab && tab.id && result.activeTabId !== tab.id;
-          const currentPortal = activePortalLabel || detectActivePortal(tab ? tab.url : "");
-          const isSamePortal = !result.activePortal || !currentPortal || result.activePortal === currentPortal;
+    if (result.targetLimit && !(activePortalLabel && uiPrefs.portalLimits && uiPrefs.portalLimits[activePortalLabel.toLowerCase().replace(/[^a-z]/g, "")])) {
+      limitInput.value = result.targetLimit;
+      updateProgress();
+    }
 
-          if (isDifferentTab) {
-            // Check if the other tab is still open
-            chrome.tabs.get(result.activeTabId, (otherTab) => {
-              if (chrome.runtime.lastError || !otherTab) {
-                // Tab closed without cleanup -> release stale lock
-                chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
-                updateUI(result.scrapedData && result.scrapedData.length > 0 ? "finished" : "idle");
-              } else {
-                showConflictBanner(result.activeTabId, result.activePortal);
-                updateUI("idle");
-              }
-            });
-          } else if (isSamePortal) {
-            sendMessageToTab({ action: "getInitialInfo" }, (response) => {
-              if (response && (response.isScraping || response.isPaused)) {
-                // Content script is alive — show real state and accurate live count
-                if (response.scrapedCount !== undefined) {
-                  countDisplay.innerText = response.scrapedCount;
-                  updateProgress();
-                }
-                updateUI(response.isPaused ? "paused" : "running");
-              } else {
-                // Content script not responding — stale state from browser restart
-                showResumeBanner(result.scrapedData ? result.scrapedData.length : 0);
-                updateUI("idle");
-              }
-            });
-          } else {
-            // Another portal is currently scraping in a background tab
-            showConflictBanner(result.activeTabId, result.activePortal);
-            updateUI("idle");
-          }
-        } else if (result.scrapedData && result.scrapedData.length > 0) {
-          updateUI("finished");
-          // Restore final metrics for finished state
-          PopupMetrics.restoreFinished(metricsRow, result);
+    const startup = resolveStartupState(result, tab, activePortalLabel);
+
+    if (startup.mode === "check_other_tab") {
+      chrome.tabs.get(startup.otherTabId, (otherTab) => {
+        if (chrome.runtime.lastError || !otherTab) {
+          chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
+          updateUI(result.scrapedData && result.scrapedData.length > 0 ? "finished" : "idle");
+          refreshCurrentTabOffers();
         } else {
+          showConflictBanner(startup.otherTabId, startup.activePortal);
           updateUI("idle");
         }
+      });
+    } else if (startup.mode === "query_active_tab") {
+      sendMessageToTab({ action: "getInitialInfo" }, (response) => {
+        if (response && (response.isScraping || response.isPaused)) {
+          if (response.total !== undefined && response.total !== null) {
+            totalDisplay.innerText = response.total;
+          }
+          if (response.scrapedCount !== undefined) {
+            countDisplay.innerText = response.scrapedCount;
+            updateProgress();
+          }
+          updateUI(response.isPaused ? "paused" : "running");
+        } else {
+          showResumeBanner(result.scrapedData ? result.scrapedData.length : 0);
+          updateUI("idle");
+        }
+      });
+    } else if (startup.mode === "conflict") {
+      showConflictBanner(startup.otherTabId, startup.activePortal);
+      updateUI("idle");
+    } else if (startup.mode === "finished") {
+      updateUI("finished");
+      PopupMetrics.restoreFinished(metricsRow, result);
+      refreshCurrentTabOffers();
+    } else {
+      updateUI("idle");
+      refreshCurrentTabOffers();
+    }
 
-        syncSettings();
-      },
-    );
+    syncSettings();
   }
 
   function showResumeBanner(leadCount, portalName = "") {
-    // Remove existing banner if any
     const existing = document.getElementById("resume-banner");
     if (existing) existing.remove();
 
@@ -539,8 +668,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         </svg>
       </div>
       <div class="resume-banner-text">
-        <strong>${i18n[currentLang]["resumeBannerTitle"]}</strong>
-        <span>${descText}</span>
+        <strong class="resume-banner-title-el"></strong>
+        <span class="resume-banner-desc-el"></span>
       </div>
       <button class="resume-banner-dismiss" id="resume-banner-dismiss" title="Dismiss">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -550,7 +679,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       </button>
     `;
 
-    // Insert at top of controls area
+    banner.querySelector(".resume-banner-title-el").textContent = i18n[currentLang]["resumeBannerTitle"];
+    banner.querySelector(".resume-banner-desc-el").textContent = descText;
+
     const controls = document.querySelector(".controls");
     if (controls) {
       controls.parentNode.insertBefore(banner, controls);
@@ -558,7 +689,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     document.getElementById("resume-banner-dismiss").addEventListener("click", () => {
       banner.remove();
-      // Only clear scraping state if we are on the same portal or no active portal is specified
       if (!portalName || portalName === activePortalLabel) {
         chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
       }
@@ -584,16 +714,16 @@ document.addEventListener("DOMContentLoaded", async () => {
         </svg>
       </div>
       <div class="resume-banner-text">
-        <strong>${i18n[currentLang]["conflictBannerTitle"] || "Extraction in Progress"}</strong>
-        <span>${descText}</span>
+        <strong class="conflict-banner-title-el"></strong>
+        <span class="conflict-banner-desc-el"></span>
         <div class="conflict-banner-actions">
           <button type="button" class="conflict-btn-switch" id="conflict-switch-btn">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-            ${i18n[currentLang]["conflictSwitchBtn"] || "Switch to Tab"}
+            <span class="conflict-switch-label-el"></span>
           </button>
           <button type="button" class="conflict-btn-stop" id="conflict-stop-btn">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>
-            ${i18n[currentLang]["conflictStopBtn"] || "Stop Session"}
+            <span class="conflict-stop-label-el"></span>
           </button>
         </div>
       </div>
@@ -604,6 +734,11 @@ document.addEventListener("DOMContentLoaded", async () => {
         </svg>
       </button>
     `;
+
+    banner.querySelector(".conflict-banner-title-el").textContent = i18n[currentLang]["conflictBannerTitle"] || "Extraction in Progress";
+    banner.querySelector(".conflict-banner-desc-el").textContent = descText;
+    banner.querySelector(".conflict-switch-label-el").textContent = i18n[currentLang]["conflictSwitchBtn"] || "Switch to Tab";
+    banner.querySelector(".conflict-stop-label-el").textContent = i18n[currentLang]["conflictStopBtn"] || "Stop Session";
 
     const controls = document.querySelector(".controls");
     if (controls) {
@@ -714,7 +849,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
             await chrome.scripting.executeScript({
               target: { tabId: currTab.id },
-              files: ["xlsx.mini.min.js", "popup_csv.js", "utils.js", scriptToInject],
+              files: ["utils.js", scriptToInject],
             });
             // Wait a bit for initialization then retry once
             setTimeout(
@@ -732,19 +867,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
       if (callback) callback(response);
     });
-  }
-
-  function isUrlValid(url) {
-    if (!url) return false;
-    // Loosen to cover search results and landing pages
-    return (
-      url.includes("arbeitsagentur.de") ||
-      url.includes("ausbildung.de") ||
-      url.includes("aubi-plus.de") ||
-      url.includes("azubi.de") ||
-      (url.includes("google.") && url.includes("map")) ||
-      url.includes("dasoertliche.de")
-    );
   }
 
   async function syncSettings() {
@@ -820,10 +942,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   limitInput.addEventListener("input", handleLimitUpdate);
   limitInput.addEventListener("change", handleLimitUpdate);
 
-  // Ring idle ↔ active state management
-  const ringIdleState = document.getElementById("ring-idle-state");
-  const counterLabel = countDisplay?.parentElement?.querySelector(".counter-label");
-
   function setRingMode(mode) {
     // mode: 'idle' | 'active'
     if (ringIdleState) ringIdleState.style.display = mode === "idle" ? "flex" : "none";
@@ -884,6 +1002,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       statusText.innerText = i18n[currentLang]["statusPaused"];
     else if (status === "finished")
       statusText.innerText = i18n[currentLang]["statusFinished"];
+    else if (status === "error")
+      statusText.innerText = i18n[currentLang]["toastError"] || "Error";
     else statusText.innerText = i18n[currentLang]["statusIdle"];
 
     statusText.className = `status-value status-${status}`;
@@ -897,7 +1017,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     // Toggle ring idle ↔ active counter
     const count = parseInt(countDisplay.innerText) || 0;
-    if (status === "idle" && count === 0) {
+    if ((status === "idle" || status === "error") && count === 0) {
       setRingMode("idle");
     } else {
       setRingMode("active");
@@ -932,7 +1052,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       progressContainer.classList.add("active");
       activityLog.classList.add("active");
       PopupMetrics.stopEtaTimer();
-    } else if (status === "idle" || status === "finished") {
+    } else if (status === "idle" || status === "finished" || status === "error") {
       initialBtns.classList.remove("hidden");
       ongoingBtns.classList.add("hidden");
       statusCard.classList.remove("running");
@@ -949,6 +1069,14 @@ document.addEventListener("DOMContentLoaded", async () => {
           activityLog.innerText = i18n[currentLang]["activityDownload"];
         }
         updateProgress(); // Sets real % instead of forcing 100%
+      } else if (status === "error") {
+        progressContainer.classList.remove("active");
+        activityLog.classList.add("active");
+        if (metricsRow) metricsRow.classList.add("hidden");
+        activityLog.innerText =
+          typeof data === "string" && data
+            ? data
+            : i18n[currentLang]["toastError"] || "Extraction failed";
       } else {
         progressContainer.classList.remove("active");
         activityLog.classList.remove("active");
@@ -964,61 +1092,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (copyEmailsBtn) copyEmailsBtn.disabled = count === 0;
   }
 
-  // Get initial info about total offers
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-
-  // Highlight the portal matching the current tab
-  activePortalLabel = detectActivePortal(tab ? tab.url : "");
-
-  // Per-portal limit: restore saved limit for the active portal
-  if (activePortalLabel) {
-    chrome.storage.local.get(['portalLimits'], (res) => {
-      const limits = res.portalLimits || {};
-      const key = activePortalLabel.toLowerCase().replace(/[^a-z]/g, '');
-      if (limits[key]) {
-        limitInput.value = limits[key];
-        updateProgress();
-      }
-    });
-  }
-
-  // Auto-navigate removed based on user request
-
-  if (tab && tab.id && isUrlValid(tab.url)) {
-    sendMessageToTab({ action: "getInitialInfo" }, (response) => {
-      if (response) {
-        if (response.total) {
-          totalDisplay.innerText = response.total;
-          updateProgress();
-        }
-        if (response.scrapedCount !== undefined) {
-          countDisplay.innerText = response.scrapedCount;
-          updateProgress();
-        }
-        if (response.isScraping)
-          updateUI(response.isPaused ? "paused" : "running");
-        else if (response.scrapedCount > 0) updateUI("finished");
-        else updateUI("idle");
-
-        // Auto-count total if not provided by getInitialInfo and not already scraping
-        if (!response.total && !response.isScraping) {
-          sendMessageToTab({ action: "countResults" }, (countResponse) => {
-            if (countResponse && countResponse.total !== undefined) {
-              totalDisplay.innerText = countResponse.total;
-              limitInput.value = Math.min(
-                parseInt(limitInput.value),
-                countResponse.total,
-              );
-              updateProgress();
-            }
-          });
-        }
-      }
-    });
-  }
-
   // MAX button — set limit to total available offers
-  const maxBtn = document.getElementById("limit-max-btn");
   if (maxBtn) {
     maxBtn.addEventListener("click", () => {
       const totalText = (totalDisplay.innerText || "").replace(/[^0-9]/g, "");
@@ -1047,7 +1121,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (activityLog) {
         activityLog.innerText = i18n[currentLang]["openPortalFirst"];
       }
-      const portalGrid = document.querySelector(".portal-grid");
+      const portalGrid = document.querySelector(".portals-grid");
       if (portalGrid) {
         portalGrid.style.transition = "transform 0.15s ease";
         portalGrid.style.transform = "scale(1.02)";
@@ -1197,12 +1271,34 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
 
+  function ensureXlsxLoaded() {
+    if (typeof XLSX !== "undefined") return Promise.resolve();
+    if (_xlsxLoadPromise) return _xlsxLoadPromise;
+    _xlsxLoadPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "xlsx.mini.min.js";
+      s.onload = () => resolve();
+      s.onerror = (err) => {
+        _xlsxLoadPromise = null;
+        reject(err);
+      };
+      document.head.appendChild(s);
+    });
+    return _xlsxLoadPromise;
+  }
+
   function triggerExport(isAuto = false) {
-    const doExport = (data) => {
+    const doExport = async (data) => {
       if (data && data.length > 0) {
-        downloadExcel(data);
-        const toastKey = isAuto ? "toastAutoExported" : "toastExported";
-        showToast(toastContainer, i18n[currentLang][toastKey], "success");
+        try {
+          await ensureXlsxLoaded();
+          downloadExcel(data);
+          const toastKey = isAuto ? "toastAutoExported" : "toastExported";
+          showToast(toastContainer, i18n[currentLang][toastKey], "success");
+        } catch (err) {
+          console.error("Failed to load Excel exporter:", err);
+          showToast(toastContainer, i18n[currentLang]["toastError"], "error");
+        }
       }
     };
     sendMessageToTab({ action: "getData" }, (response) => {
@@ -1319,9 +1415,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         PopupMetrics.updateMetrics(displayCount || 0);
         activityLog.classList.remove("throttling");
         if (request.currentTitle) {
-          activityLog.innerText = typeof decodeHtmlEntities === "function"
-            ? decodeHtmlEntities(request.currentTitle)
-            : (_decodeEl.innerHTML = request.currentTitle, _decodeEl.value);
+          activityLog.innerText = decodeEntityString(request.currentTitle);
         }
         // Update progress after animation settles
         setTimeout(updateProgress, 420);
@@ -1365,22 +1459,15 @@ document.addEventListener("DOMContentLoaded", async () => {
           triggerExport(true);
         }
       }
-    } else if (request.action === "error") {
+    } else if (request.action === "stopped") {
       updateUI("idle");
-      activityLog.classList.add("active");
-      activityLog.innerText =
-        request.message || "Scraping stopped unexpectedly.";
+    } else if (request.action === "error") {
+      updateUI("error", request.message || "Scraping stopped unexpectedly.");
       showToast(toastContainer, i18n[currentLang]["toastError"], "error");
     }
   });
 
   // ─── Data Preview (Group 3) ─────────────────────────────────────────────────
-  let _lastPreviewUpdate = 0;
-  let _previewThrottleTimer = null;
-  let _lastRenderedLength = -1;
-  let _lastRenderedFirstEmail = null;
-
-  const previewSection = document.getElementById("preview-section");
   if (previewSection) {
     previewSection.addEventListener("toggle", () => {
       if (previewSection.open) {
@@ -1416,8 +1503,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     });
   }
-
-  const PREVIEW_MAX_ROWS = 6;
 
   function renderPreviewTable(data) {
     if (!previewTbody || !previewCount || !previewEmpty || !previewTableWrap)
@@ -1479,19 +1564,23 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   }
 
-  // Load preview on popup open
-  updatePreviewFromStorage(true);
-
   function truncate(str, max) {
     return str.length > max ? str.slice(0, max - 1) + "\u2026" : str;
   }
 
-  function detectActivePortalName() {
-    const badge = activeSiteBadge;
-    if (badge && badge.textContent) return badge.textContent.trim();
-    return "Unknown";
-  }
-
-  // ── Onboarding Tutorial (delegated to popup_onboarding.js) ─────────────
-  PopupOnboarding.checkAndShow();
+  // Run async initialization after all DOM references and listeners are wired
+  await initPopup();
 });
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    POPUP_STORAGE_KEYS,
+    isUrlValid,
+    resolveDeepEmailSetting,
+    resolveRestoredCount,
+    computeProgressPercent,
+    clampLimitWithTotal,
+    resolveStartupState,
+  };
+}

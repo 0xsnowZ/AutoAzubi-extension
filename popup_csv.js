@@ -135,10 +135,13 @@ function _rowToArray(row) {
  * @returns {Array<string>} Array of unique email addresses
  */
 function _extractUniqueEmails(data) {
+  const emailRe = typeof EMAIL_VALIDATION_REGEX !== "undefined"
+    ? EMAIL_VALIDATION_REGEX
+    : /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/;
   const emails = new Set();
   (data || []).forEach((row) => {
     const raw = (row.email || "").trim().toLowerCase();
-    if (raw && /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/.test(raw)) {
+    if (raw && emailRe.test(raw)) {
       emails.add(raw);
     }
   });
@@ -270,6 +273,7 @@ function downloadExcel(data) {
 
 // Expose on window if in browser environment
 if (typeof window !== "undefined") {
+  window._decodeEntities = _decodeEntities;
   window._sanitizeCsvCell = _sanitizeCsvCell;
   window.downloadCSV = downloadCSV;
   window.downloadExcel = downloadExcel;

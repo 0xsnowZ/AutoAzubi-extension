@@ -162,16 +162,28 @@ if (typeof window !== "undefined") window.sleep = sleep;
  * Only notifies for delays >= 200ms — shorter pauses aren't perceptible as rate limiting.
  * @param {number} ms - Duration to sleep in milliseconds
  */
-async function sleepWithThrottle(ms) {
+async function sleepWithThrottle(ms, tabId = null) {
   if (ms >= 200) {
-    safeSendMessage({ action: 'progress', status: 'throttling', delay: ms });
+    safeSendMessage({
+      action: 'progress',
+      status: 'throttling',
+      delay: ms,
+      ...(tabId ? { tabId } : {}),
+    });
   }
   return sleep(ms);
 }
 
 // ─── Email Extraction (9 strategies, most reliable → broadest) ───────────────────
 
-function extractEmailFromHtml(rawHtml) {
+var EMAIL_VALIDATION_REGEX = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/;
+if (typeof window !== "undefined") window.EMAIL_VALIDATION_REGEX = EMAIL_VALIDATION_REGEX;
+
+function isValidEmail(email) {
+  return Boolean(email && EMAIL_VALIDATION_REGEX.test(email));
+}
+
+function extractEmailFromHtml(rawHtml, currentHost = "") {
   if (!rawHtml) return "";
 
   let email = "";
@@ -208,13 +220,11 @@ function extractEmailFromHtml(rawHtml) {
       // Aubi-Plus obfuscation: "l###i###a###@###e###x###.###d###e"
       email = email.replace(/###/g, "");
       email = email
-        .replace(/\(at\)/gi, "@")
-        .replace(/\[at\]/gi, "@")
-        .replace(/\s*at\s*/gi, "@");
+        .replace(/\s*(?:\(at\)|\[at\])\s*/gi, "@")
+        .replace(/(?:^|\s+)at(?:\s+|$)/gi, "@");
       email = email
-        .replace(/\(dot\)/gi, ".")
-        .replace(/\[dot\]/gi, ".")
-        .replace(/\s*dot\s*/gi, ".");
+        .replace(/\s*(?:\(dot\)|\[dot\])\s*/gi, ".")
+        .replace(/(?:^|\s+)dot(?:\s+|$)/gi, ".");
     }
   }
 
@@ -262,7 +272,9 @@ function extractEmailFromHtml(rawHtml) {
 
   // Strategy 9: Broad email regex on visible text (last resort)
   if (!email) {
+    const cleanHost = (currentHost || "").replace(/^www\./i, "").toLowerCase();
     const visibleText = rawHtml
+      .replace(/<!--[\s\S]*?-->/g, " ")
       .replace(/<script[\s\S]*?<\/script>/gi, "")
       .replace(/<style[\s\S]*?<\/style>/gi, "")
       .replace(/<[^>]+>/g, " ");
@@ -271,10 +283,14 @@ function extractEmailFromHtml(rawHtml) {
         /[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}/g,
       ) || [];
     for (const m of matches) {
-      if (!/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|webp|ico)$/i.test(m)) {
-        email = m.trim();
-        break;
-      }
+      const candidate = m.trim().toLowerCase();
+      if (/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|webp|ico)$/i.test(candidate)) continue;
+      if (/^(?:noreply|no-reply|mailer-daemon)@/i.test(candidate)) continue;
+      const domain = candidate.split("@")[1] || "";
+      if (/(?:example\.(?:com|org|net|de)|sentry\.io|wixpress\.com|schema\.org)$/i.test(domain)) continue;
+      if (cleanHost && (domain === cleanHost || domain.endsWith("." + cleanHost))) continue;
+      email = candidate;
+      break;
     }
   }
 
@@ -284,10 +300,7 @@ function extractEmailFromHtml(rawHtml) {
   }
 
   // Final validation
-  if (
-    email &&
-    !/^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/.test(email)
-  ) {
+  if (!isValidEmail(email)) {
     email = "";
   }
 
@@ -1316,6 +1329,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
 
     if (reset) {
       this.scrapedData = [];
+      this._seenEmails.clear();
       this.portalCount = 0;
       this.processedHits = 0;
       await this.clearSession();
@@ -1325,6 +1339,11 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
       if (fresh.scrapedData) {
         this.scrapedData = fresh.scrapedData;
       }
+      this._seenEmails = new Set(
+        this.scrapedData
+          .filter((d) => d && d.email)
+          .map((d) => String(d.email).trim().toLowerCase())
+      );
       this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
     }
 
@@ -1334,7 +1353,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     } catch (err) {
       console.error(`[${this.portalSource}] Scraping error:`, err);
       this.stop();
-      safeSendMessage({ action: "error", message: String(err) });
+      safeSendMessage({ action: "error", tabId: this.tabId, message: String(err) });
     } finally {
       this._isScrapingLoopActive = false;
     }
@@ -1353,7 +1372,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
   pause() {
     this.isPaused = true;
     StorageHelper.setMultiple({ isPaused: true });
-    this.saveSession();
+    return this.saveSession();
   }
 
   /**
@@ -1377,9 +1396,14 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
     if (notice) notice.remove();
     this.clearSession();
-    StorageHelper.set("scrapedData", this.scrapedData);
-    StorageHelper.setMultiple({ isScraping: false, isPaused: false, activeTabId: null });
+    const persistPromise = StorageHelper.setMultiple({
+      scrapedData: this.scrapedData,
+      isScraping: false,
+      isPaused: false,
+      activeTabId: null,
+    });
     safeSendMessage({ action: "stopped", tabId: this.tabId, portal: this.portalSource });
+    return persistPromise;
   }
 
   /**
@@ -1395,7 +1419,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
     if (notice) notice.remove();
     this.clearSession();
-    StorageHelper.setMultiple({ scrapedData: [], isScraping: false, isPaused: false, activeTabId: null });
+    return StorageHelper.setMultiple({ scrapedData: [], isScraping: false, isPaused: false, activeTabId: null });
   }
 
   /**
@@ -1418,10 +1442,10 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
 
   /**
    * Save session metadata atomically.
+   * Pass includeData=false after addLead(..., true) to avoid double-serializing scrapedData.
    */
-  async saveSession(extra = {}) {
-    return StorageHelper.setMultiple({
-      scrapedData: this.scrapedData,
+  async saveSession(extra = {}, includeData = true) {
+    const payload = {
       lastDisplayCount: this.portalCount,
       activePortal: this.portalSource,
       [this.sessionKey]: {
@@ -1431,7 +1455,11 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
         isPaused: this.isPaused,
         ...extra,
       },
-    });
+    };
+    if (includeData) {
+      payload.scrapedData = this.scrapedData;
+    }
+    return StorageHelper.setMultiple(payload);
   }
 
   /**
@@ -1532,6 +1560,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
   sendProgress(title, status = null) {
     safeSendMessage({
       action: "progress",
+      tabId: this.tabId,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
       currentTitle: title,
@@ -1548,7 +1577,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
     }
     this.isScraping = false;
     this.isPaused = false;
-    this.clearSession();
+    await this.clearSession();
 
     const durationMs = this.startTime ? Date.now() - this.startTime : 0;
     const elapsedSec = Math.floor(durationMs / 1000);
@@ -1568,11 +1597,13 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
       activePortal: this.portalSource,
     });
 
+    const totalChecked = extra.totalChecked ?? (this.processedHits || this.portalCount);
+
     // Record session history and lifetime stats directly from scraper
     await BaseScraper.recordSessionHistory({
       count: this.portalCount,
       portal: this.portalSource,
-      totalChecked: this.processedHits || this.portalCount,
+      totalChecked,
       durationMs,
     });
 
@@ -1583,7 +1614,7 @@ var BaseScraper = (typeof window !== "undefined" && window.BaseScraper) || class
       portal: this.portalSource,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
-      totalChecked: this.processedHits || this.portalCount,
+      totalChecked,
       autoExported: Boolean(autoExported),
       ...extra,
     });
@@ -1747,6 +1778,8 @@ if (typeof module !== "undefined" && module.exports) {
     playAudioSafely,
     StorageHelper,
     isDuplicateEmail,
+    isValidEmail,
+    EMAIL_VALIDATION_REGEX,
     extractEmailFromHtml,
     extractPhoneFromHtml,
     extractCompanyFromDoc,

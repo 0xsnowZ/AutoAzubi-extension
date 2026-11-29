@@ -15,55 +15,6 @@ window.PopupHistory = {
   },
 
   /**
-   * Save a completed scraping session to history and update lifetime statistics.
-   * @param {number} count - Number of leads found
-   * @param {string} portalName - Name of the portal scraped
-   * @param {number} [totalChecked] - Optional total listings checked during session
-   */
-  save(count, portalName, totalChecked) {
-    const portal = portalName || "Unknown";
-    const evaluated = typeof totalChecked === "number" && totalChecked >= count ? totalChecked : count;
-
-    chrome.storage.local.get(
-      ["scrapingHistory", "lifetimeStats", "scrapeStartTime"],
-      (result) => {
-        const history = result.scrapingHistory || [];
-        const startTime = result.scrapeStartTime || Date.now();
-        const durationMs = Date.now() - startTime;
-
-        // 1. Retrieve or migrate baseline stats before adding new session
-        const stats = this._getOrMigrateStats(result, history);
-        stats.totalLeads = (stats.totalLeads || 0) + count;
-        stats.totalChecked = (stats.totalChecked || 0) + evaluated;
-        stats.sessionsCount = (stats.sessionsCount || 0) + 1;
-
-        if (!stats.portalStats) stats.portalStats = {};
-        if (!stats.portalStats[portal]) {
-          stats.portalStats[portal] = { leads: 0, checked: 0 };
-        }
-        stats.portalStats[portal].leads += count;
-        stats.portalStats[portal].checked += evaluated;
-
-        // 2. Update Session History (last 20)
-        history.unshift({
-          id: Date.now().toString(36),
-          portal,
-          date: new Date().toISOString(),
-          leadsFound: count,
-          totalChecked: evaluated,
-          durationMs,
-        });
-        if (history.length > 20) history.length = 20;
-
-        chrome.storage.local.set({
-          scrapingHistory: history,
-          lifetimeStats: stats,
-        });
-      },
-    );
-  },
-
-  /**
    * Internal: Retrieve or migrate initial lifetime statistics from past history.
    * Ensures existing users immediately see accurate baseline stats.
    * @private
