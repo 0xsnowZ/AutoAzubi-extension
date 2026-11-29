@@ -1,6 +1,6 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
   _splitAddress,
   _cleanPhone,
   _deduplicateData,
@@ -8,40 +8,34 @@ const {
   _extractUniqueEmails,
   _exportHeaders,
   _sanitizeCsvCell,
-} = require("../popup_csv.js");
+} from "../src/popup/export.js";
 
 test("Export - _splitAddress parses German addresses correctly", () => {
-  // 3-part with comma: "Street, PLZ, City"
   const t1 = _splitAddress("Musterstraße 12, 10115, Berlin");
   assert.equal(t1.street, "Musterstraße 12");
   assert.equal(t1.plz, "10115");
   assert.equal(t1.city, "Berlin");
 
-  // Standard: "Street, PLZ City"
   const t2 = _splitAddress("Hauptstraße 45, 80331 München");
   assert.equal(t2.street, "Hauptstraße 45");
   assert.equal(t2.plz, "80331");
   assert.equal(t2.city, "München");
 
-  // No comma: "Street PLZ City"
   const t3 = _splitAddress("Kaiserstr. 88 50667 Köln");
   assert.equal(t3.street, "Kaiserstr. 88");
   assert.equal(t3.plz, "50667");
   assert.equal(t3.city, "Köln");
 
-  // PLZ + City only: "PLZ City"
   const t4 = _splitAddress("20095 Hamburg");
   assert.equal(t4.street, "");
   assert.equal(t4.plz, "20095");
   assert.equal(t4.city, "Hamburg");
 
-  // City only (no digits or street markers)
   const t5 = _splitAddress("München");
   assert.equal(t5.street, "");
   assert.equal(t5.plz, "");
   assert.equal(t5.city, "München");
 
-  // Fallback unrecognized (remote / special locations)
   const t6 = _splitAddress("Remote / Deutschlandweit");
   assert.equal(t6.street, "Remote / Deutschlandweit");
   assert.equal(t6.plz, "");
@@ -68,11 +62,11 @@ test("Export - _cleanPhone strips prefixes and suffixes", () => {
 test("Export - _deduplicateData removes duplicate emails and company+address", () => {
   const data = [
     { company: "Tech GmbH", email: "info@tech.de", address: "Berlin" },
-    { company: "Tech GmbH", email: "info@tech.de", address: "Berlin" }, // exact email dup
-    { company: "Tech GmbH", email: "INFO@TECH.DE", address: "Berlin" }, // case-insensitive email dup
+    { company: "Tech GmbH", email: "info@tech.de", address: "Berlin" },
+    { company: "Tech GmbH", email: "INFO@TECH.DE", address: "Berlin" },
     { company: "Handwerk AG", email: "", address: "Musterweg 1, 10115 Berlin" },
-    { company: "Handwerk AG", email: "", address: "Musterweg 1, 10115 Berlin" }, // company+addr dup
-    { company: "Handwerk AG", email: "", address: "Anderer Weg 2, 20095 Hamburg" }, // different addr
+    { company: "Handwerk AG", email: "", address: "Musterweg 1, 10115 Berlin" },
+    { company: "Handwerk AG", email: "", address: "Anderer Weg 2, 20095 Hamburg" },
   ];
 
   const deduped = _deduplicateData(data);
@@ -85,8 +79,8 @@ test("Export - _deduplicateData removes duplicate emails and company+address", (
 test("Export - _extractUniqueEmails validates and deduplicates emails", () => {
   const data = [
     { email: "user1@example.com" },
-    { email: "USER1@EXAMPLE.COM" }, // duplicate
-    { email: "user2@domain..com" }, // invalid: consecutive dots
+    { email: "USER1@EXAMPLE.COM" },
+    { email: "user2@domain..com" },
     { email: "user3@sub.domain.de" },
     { email: "invalid-email" },
     { email: "" },

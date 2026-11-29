@@ -1,7 +1,10 @@
-// gmaps_script.js - Scraper for Google Maps / DasÖrtliche overlay using Unified BaseScraper
-console.log("GMaps script injected for DasÖrtliche scraping overlay");
+import { BaseScraper } from "../core/base_scraper.js";
+import { decodeHtmlEntities, parseHtml, resolveHref, sleep } from "../core/dom.js";
+import { extractEmailFromHtml } from "../core/email.js";
+import { safeSendMessage } from "../core/messaging.js";
+import { StorageHelper } from "../core/storage.js";
 
-var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || class GMapsScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
+export class GMapsScraper extends BaseScraper {
   constructor() {
     super({
       portalSource: "Google Maps",
@@ -13,18 +16,15 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
     this.BATCH_SIZE = 4;
   }
 
-  /**
-   * Extract search query keyword and city from Google Maps URL or stored params.
-   */
   extractKwAndCity() {
     let searchStr = "";
     let pathname = "";
     try {
       if (typeof window !== "undefined" && window.location) {
         searchStr = window.location.search || "";
-        pathname = window.location.pathname || (new URL(window.location.href).pathname);
+        pathname = window.location.pathname || new URL(window.location.href).pathname;
       }
-    } catch (e) {}
+    } catch {}
 
     const urlParams = new URLSearchParams(searchStr);
     const query = urlParams.get("query") || "";
@@ -48,9 +48,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       const parts = pathname.split("/");
       const searchIndex = parts.indexOf("search");
       if (searchIndex !== -1 && parts[searchIndex + 1]) {
-        const decodedSearch = decodeURIComponent(
-          parts[searchIndex + 1].replace(/\+/g, " ")
-        );
+        const decodedSearch = decodeURIComponent(parts[searchIndex + 1].replace(/\+/g, " "));
         const pathInIndex = decodedSearch.toLowerCase().lastIndexOf(" in ");
         if (pathInIndex !== -1) {
           keyword = decodedSearch.substring(0, pathInIndex).trim();
@@ -69,13 +67,9 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
     return { keyword, city };
   }
 
-  /**
-   * Query DasÖrtliche to count total available business listings.
-   */
   async countResults() {
     let { keyword, city } = this.extractKwAndCity();
 
-    // If live page query is incomplete, fall back to stored popup search query
     if (!keyword || !city) {
       const stored = await StorageHelper.get(["lastGmapsKw", "lastGmapsCity"]);
       if (!keyword && stored.lastGmapsKw) keyword = stored.lastGmapsKw;
@@ -84,9 +78,9 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
 
     if (!keyword || !city) return "?";
 
-    const searchUrl = `https://www.dasoertliche.de/?kw=${encodeURIComponent(
-      keyword
-    )}&ci=${encodeURIComponent(city)}&form_name=search_nat`;
+    const searchUrl = `https://www.dasoertliche.de/?kw=${encodeURIComponent(keyword)}&ci=${encodeURIComponent(
+      city
+    )}&form_name=search_nat`;
 
     try {
       let response = await chrome.runtime.sendMessage({
@@ -96,7 +90,6 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       if (response && response.success) {
         let doc = parseHtml(response.text);
 
-        // Handle Ortsauswahl (City Selection redirect)
         const ortsLink = doc.querySelector('a[href*="zvo_ok=1"]');
         if (ortsLink && !doc.querySelector(".sttrefferanz")) {
           const redirectUrl = resolveHref(
@@ -129,26 +122,18 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
     return "?";
   }
 
-  /**
-   * Extract company website URL from DasÖrtliche detail page HTML.
-   */
   extractWebsiteUrl(rawHtml) {
     if (!rawHtml) return "";
 
     const doc = parseHtml(rawHtml);
 
     if (doc) {
-      // Strategy 1: Look for .hitlnk_www or .www links
-      const wwwLink = doc.querySelector(
-        ".hitlnk_www, .hitlnk_homepage, a.hitlnk_www_detail, a.website_link"
-      );
+      const wwwLink = doc.querySelector(".hitlnk_www, .hitlnk_homepage, a.hitlnk_www_detail, a.website_link");
       if (wwwLink) {
-        const href =
-          wwwLink.getAttribute("href") || wwwLink.getAttribute("data-href") || "";
+        const href = wwwLink.getAttribute("href") || wwwLink.getAttribute("data-href") || "";
         if (href && !href.includes("dasoertliche.de")) return href;
       }
 
-      // Strategy 2: Look for links with "Website" or "Webseite" text
       const allLinks = doc.querySelectorAll("a");
       for (const link of allLinks) {
         const text = (link.textContent || "").trim().toLowerCase();
@@ -166,28 +151,19 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       }
     }
 
-    // Strategy 3: Regex on raw HTML for external URLs in specific containers
     const urlMatch =
-      rawHtml.match(
-        /class="[^"]*(?:www|homepage|website)[^"]*"[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"/i
-      ) ||
-      rawHtml.match(
-        /href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"[^>]*class="[^"]*(?:www|homepage|website)[^"]*"/i
-      );
+      rawHtml.match(/class="[^"]*(?:www|homepage|website)[^"]*"[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"/i) ||
+      rawHtml.match(/href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"[^>]*class="[^"]*(?:www|homepage|website)[^"]*"/i);
     if (urlMatch) return urlMatch[1];
 
-    // Strategy 4: Look for external links in the detail content area
     if (doc) {
       const detailContent = doc.querySelector(".detail, .detailblock, #detail, .detail_links");
       if (detailContent) {
-        const extLink = detailContent.querySelector(
-          'a[href^="http"]:not([href*="dasoertliche.de"])'
-        );
+        const extLink = detailContent.querySelector('a[href^="http"]:not([href*="dasoertliche.de"])');
         if (extLink) return extLink.getAttribute("href");
       }
     }
 
-    // Strategy 5: Generic external URL link fallback on raw HTML
     const genericLink = rawHtml.match(
       /<a[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de|www\.google|schema\.org)[^"]+)"[^>]*>(?:[^<]*(?:website|webseite|homepage|zur webseite)[^<]*)<\/a>/i
     );
@@ -196,38 +172,29 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
     return "";
   }
 
-  /**
-   * Restore session progress on tab reload/resume.
-   */
   async onSessionRecovered(session) {
     this.currentPageUrl = session.currentPageUrl || null;
     this.currentHitStartIndex = session.currentHitStartIndex || 0;
     await super.onSessionRecovered(session);
   }
 
-  /**
-   * Save session snapshot including pagination and hit indices.
-   */
-  async saveSession(extra = {}) {
-    return super.saveSession({
-      currentPageUrl: this.currentPageUrl,
-      currentHitStartIndex: this.currentHitStartIndex,
-      ...extra,
-    });
+  async saveSession(extra = {}, includeData = true) {
+    return super.saveSession(
+      {
+        currentPageUrl: this.currentPageUrl,
+        currentHitStartIndex: this.currentHitStartIndex,
+        ...extra,
+      },
+      includeData
+    );
   }
 
-  /**
-   * Reset session and internal tracking.
-   */
   reset() {
     this.currentPageUrl = null;
     this.currentHitStartIndex = 0;
-    super.reset();
+    return super.reset();
   }
 
-  /**
-   * Process a single company hit from the search list.
-   */
   async processHit(hit) {
     if (!this.canContinue()) return;
 
@@ -239,29 +206,21 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       const href = nameLink.getAttribute("href");
 
       const addressElem = hit.querySelector("address");
-      const address = addressElem
-        ? addressElem.textContent.trim().replace(/\s+/g, " ")
-        : "";
+      const address = addressElem ? addressElem.textContent.trim().replace(/\s+/g, " ") : "";
 
       const phoneElem = hit.querySelector(".phoneblock");
-      const phone = phoneElem
-        ? phoneElem.textContent.trim().replace(/\s+/g, " ")
-        : "";
+      const phone = phoneElem ? phoneElem.textContent.trim().replace(/\s+/g, " ") : "";
 
       if (href) {
         const detailUrl = resolveHref(href, "https://www.dasoertliche.de");
 
         this.processedHits++;
-        this.sendProgress(
-          `Checked ${this.processedHits} hits... Scanning ${company}`
-        );
+        this.sendProgress(`Checked ${this.processedHits} hits... Scanning ${company}`);
         await sleep(Math.random() * 80 + 20);
 
-        // Try extracting email directly from list-page hit HTML
         let email = extractEmailFromHtml(hit.innerHTML, "dasoertliche.de");
         let websiteUrl = "";
 
-        // If no email on list page, fetch the detail page
         if (!email) {
           const detailResp = await chrome.runtime.sendMessage({
             action: "fetch_text",
@@ -297,13 +256,9 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
     }
   }
 
-  /**
-   * Core scraping loop implementation.
-   */
   async scrape() {
     let { keyword, city } = this.extractKwAndCity();
 
-    // If live page query is incomplete, fall back to stored popup search query
     if (!keyword || !city) {
       const stored = await StorageHelper.get(["lastGmapsKw", "lastGmapsCity"]);
       if (!keyword && stored.lastGmapsKw) keyword = stored.lastGmapsKw;
@@ -314,16 +269,13 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       safeSendMessage({
         action: "error",
         tabId: this.tabId,
-        message:
-          "Could not detect keyword and city. Please search using the popup's Google Maps tab.",
+        message: "Could not detect keyword and city. Please search using the popup's Google Maps tab.",
       });
       this.stop();
       return;
     }
 
-    console.log(
-      `[GMaps] Starting background scrape for: Keyword=${keyword}, City=${city}`
-    );
+    console.log(`[GMaps] Starting background scrape for: Keyword=${keyword}, City=${city}`);
 
     if (!this.currentPageUrl) {
       this.currentPageUrl = `https://www.dasoertliche.de/?kw=${encodeURIComponent(
@@ -341,16 +293,12 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         url: this.currentPageUrl,
       });
       if (!response || !response.success) {
-        console.error(
-          `[DasÖrtliche] Failed to fetch list page:`,
-          response ? response.error : "No response"
-        );
+        console.error(`[DasÖrtliche] Failed to fetch list page:`, response ? response.error : "No response");
         break;
       }
 
       const doc = parseHtml(response.text);
 
-      // Handle city disambiguation redirect
       const ortsLink = doc.querySelector('a[href*="zvo_ok=1"]');
       if (ortsLink && !doc.querySelector(".hit")) {
         this.currentPageUrl = resolveHref(
@@ -363,11 +311,7 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       const hitsArray = Array.from(doc.querySelectorAll(".hit"));
       let pausedMidPage = false;
 
-      for (
-        let i = this.currentHitStartIndex;
-        i < hitsArray.length;
-        i += this.BATCH_SIZE
-      ) {
+      for (let i = this.currentHitStartIndex; i < hitsArray.length; ) {
         if (!this.canContinue()) break;
 
         if (this.isPaused) {
@@ -380,12 +324,9 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
         const remaining = this.targetLimit - this.portalCount;
         if (remaining <= 0) break;
 
-        // Reduce batch size near limit to prevent overshooting
         const effectiveBatch = remaining <= this.BATCH_SIZE ? 1 : this.BATCH_SIZE;
-        const chunk = hitsArray.slice(
-          i,
-          i + Math.min(effectiveBatch, Math.max(remaining, 1))
-        );
+        const chunk = hitsArray.slice(i, i + Math.min(effectiveBatch, Math.max(remaining, 1)));
+        i += chunk.length || 1;
 
         await Promise.allSettled(
           chunk.map((hit) => {
@@ -398,16 +339,13 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
       }
 
       if (!this.canContinue()) break;
-
       if (pausedMidPage) continue;
 
       this.currentHitStartIndex = 0;
 
       const nextPageLink =
         doc.querySelector('.paging a[title*="chsten"]') ||
-        Array.from(doc.querySelectorAll(".paging a")).find(
-          (a) => a.textContent.trim() === "›"
-        );
+        Array.from(doc.querySelectorAll(".paging a")).find((a) => a.textContent.trim() === "›");
 
       if (nextPageLink) {
         this.currentPageUrl = resolveHref(
@@ -425,18 +363,9 @@ var GMapsScraper = (typeof window !== "undefined" && window.GMapsScraper) || cla
   }
 }
 
-if (typeof window !== "undefined") {
-  window.GMapsScraper = GMapsScraper;
-}
-
-// ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
   if (!window._gmapsScraperInstance) {
     window._gmapsScraperInstance = new GMapsScraper();
     window._gmapsScraperInstance.init();
   }
-}
-
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = { GMapsScraper };
 }

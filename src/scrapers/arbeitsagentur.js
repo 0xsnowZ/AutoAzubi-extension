@@ -1,4 +1,10 @@
-var ArbeitsagenturScraper = (typeof window !== "undefined" && window.ArbeitsagenturScraper) || class ArbeitsagenturScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
+import { BaseScraper } from "../core/base_scraper.js";
+import { decodeHtmlEntities, sleep, waitForElement } from "../core/dom.js";
+import { extractEmailFromHtml, isValidEmail } from "../core/email.js";
+import { playAudioSafely, safeSendMessage, sleepWithThrottle } from "../core/messaging.js";
+import { StorageHelper } from "../core/storage.js";
+
+export class ArbeitsagenturScraper extends BaseScraper {
   constructor() {
     super({
       portalSource: "Arbeitsagentur",
@@ -13,21 +19,13 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
         : null;
   }
 
-  /**
-   * Restore portal session state on page reload / resume.
-   */
   async onSessionRecovered(session) {
     this.filtersApplied = session.filtersApplied || false;
     this.currentCardIndex = session.currentCardIndex || 0;
 
-    const waitingForCaptcha = await StorageHelper.get(
-      "waitingForCaptcha",
-      false
-    );
+    const waitingForCaptcha = await StorageHelper.get("waitingForCaptcha", false);
     if (waitingForCaptcha) {
-      console.log(
-        "[Arbeitsagentur] Was waiting for captcha — auto-pausing to avoid loop."
-      );
+      console.log("[Arbeitsagentur] Was waiting for captcha — auto-pausing to avoid loop.");
       this.isPaused = true;
       await StorageHelper.setMultiple({
         waitingForCaptcha: false,
@@ -40,53 +38,41 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
     await super.onSessionRecovered(session);
   }
 
-  /**
-   * Save session snapshot including current card index and filter state.
-   */
-  async saveSession(extra = {}) {
-    return super.saveSession({
-      filtersApplied: this.filtersApplied,
-      currentCardIndex: this.currentCardIndex,
-      ...extra,
-    });
+  async saveSession(extra = {}, includeData = true) {
+    return super.saveSession(
+      {
+        filtersApplied: this.filtersApplied,
+        currentCardIndex: this.currentCardIndex,
+        ...extra,
+      },
+      includeData
+    );
   }
 
-  /**
-   * Reset scraper and session.
-   */
   reset() {
     this.filtersApplied = false;
     this.currentCardIndex = 0;
     StorageHelper.set("waitingForCaptcha", false);
-    super.reset();
+    return super.reset();
   }
 
-  /**
-   * Stop scraper.
-   */
   stop() {
     StorageHelper.set("waitingForCaptcha", false);
-    super.stop();
+    return super.stop();
   }
 
-  /**
-   * Count total available results on current page.
-   */
   async countResults() {
     console.log("[Arbeitsagentur] Applying filters before counting...");
     await this.applyFilter();
     this.filtersApplied = true;
     await sleep(800);
-    await this.saveSession();
+    await this.saveSession({}, false);
 
     const total = document.getElementById("suchergebnis-h1-anzeige");
     const totalText = total ? total.innerText.replace(/[^0-9]/g, "") : "0";
     return parseInt(totalText, 10) || 0;
   }
 
-  /**
-   * Filter out external job offers.
-   */
   async applyFilter() {
     console.log("[Arbeitsagentur] Checking filter state...");
     const filterToggle = document.getElementById("filter-toggle");
@@ -96,18 +82,14 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
         await sleep(400);
       }
 
-      const extFilter = document.querySelector(
-        'input[type="checkbox"][id*="externe"]'
-      );
+      const extFilter = document.querySelector('input[type="checkbox"][id*="externe"]');
       if (extFilter && !extFilter.checked) {
         console.log("[Arbeitsagentur] Enabling 'no external offers' filter...");
         extFilter.click();
         await sleep(500);
       }
 
-      const applyBtn = document.getElementById(
-        "footer-button-modales-slide-in-filter"
-      );
+      const applyBtn = document.getElementById("footer-button-modales-slide-in-filter");
       if (applyBtn) {
         console.log("[Arbeitsagentur] Clicking apply filters button...");
         applyBtn.click();
@@ -116,11 +98,8 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
     }
   }
 
-  /**
-   * Captcha detection and user notification dialog.
-   */
   async handleCaptcha() {
-    let captchaForm =
+    const captchaForm =
       document.getElementById("captchaForm") ||
       document.querySelector('form[id*="captcha"]') ||
       document.getElementById("kontaktdaten-captcha-input") ||
@@ -128,15 +107,12 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
 
     if (captchaForm) {
       console.log("[Arbeitsagentur] Captcha detected!");
-
-      // Scroll to captcha so user can solve it immediately
       captchaForm.scrollIntoView({ behavior: "smooth", block: "center" });
 
-      await this.saveSession();
+      await this.saveSession({}, false);
       await StorageHelper.set("waitingForCaptcha", true);
       safeSendMessage({ action: "progress", status: "waiting_captcha", tabId: this.tabId });
 
-      // Repeating sound alert every 4 seconds
       let soundInterval = null;
       if (this.settings.notifyCaptcha && this.captchaSound) {
         playAudioSafely(this.captchaSound);
@@ -210,9 +186,6 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
     return false;
   }
 
-  /**
-   * Extract business and contact info from detail panel.
-   */
   extractInfo() {
     const addressParent = document.getElementById("detail-bewerbung-adresse");
     const mailElement = document.getElementById("detail-bewerbung-mail");
@@ -220,9 +193,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
       document.getElementById("detail-bewerbung-telefon-Telefon") ||
       document.getElementById("detail-bewerbung-telefon") ||
       document.querySelector('[id*="detail-bewerbung-telefon"]');
-    const descContainer = document.getElementById(
-      "detail-beschreibung-text-container"
-    );
+    const descContainer = document.getElementById("detail-beschreibung-text-container");
 
     const websiteEl =
       document.querySelector("#agdarstellung-websitelink") ||
@@ -238,7 +209,6 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
     let address = "";
     let phone = "";
 
-    // Email extraction: mailto href -> innerText -> description fallback
     let email = "";
     if (mailElement) {
       const href = mailElement.getAttribute("href") || "";
@@ -269,17 +239,13 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
       const html = addressParent.innerHTML || addressParent.textContent || "";
       const lines = html
         .split(/<br\s*\/?>/i)
-        .map((l) =>
-          decodeHtmlEntities(l.trim().replace(/<.*?>/g, "")).trim()
-        )
+        .map((l) => decodeHtmlEntities(l.trim().replace(/<.*?>/g, "")).trim())
         .filter(Boolean);
 
       const isStreetLine = (line) => {
         if (!line) return false;
         const hasStreetWord =
-          /(?:str|stra|straße|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer)/i.test(
-            line
-          );
+          /(?:str|stra|straße|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer)/i.test(line);
         const hasHouseNumber = /(?:^\d|\s\d|\d\s*$)/.test(line);
         return hasStreetWord && hasHouseNumber;
       };
@@ -334,9 +300,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
         document.getElementById("detail-bewerbung-ansprechpartner") ||
         document.querySelector('[id*="ansprechpartner"]');
       if (contactBlock) {
-        contact = (contactBlock.innerText || contactBlock.textContent || "")
-          .trim()
-          .replace(/\s+/g, " ");
+        contact = (contactBlock.innerText || contactBlock.textContent || "").trim().replace(/\s+/g, " ");
       }
     }
 
@@ -347,14 +311,11 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
         document.querySelector('[id*="detail-bewerbung-telefon"]');
       if (altPhoneEl) {
         const href = altPhoneEl.getAttribute("href") || "";
-        phone = href.startsWith("tel:")
-          ? href.replace("tel:", "").trim()
-          : altPhoneEl.innerText.trim();
+        phone = href.startsWith("tel:") ? href.replace("tel:", "").trim() : altPhoneEl.innerText.trim();
       }
     }
 
     const linkElement = websiteEl;
-
     if (!email && !linkElement && !company) {
       return null;
     }
@@ -369,14 +330,11 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
     };
   }
 
-  /**
-   * Core scraping loop implementation.
-   */
   async scrape() {
     if (!this.filtersApplied) {
       await this.applyFilter();
       this.filtersApplied = true;
-      await this.saveSession();
+      await this.saveSession({}, false);
     }
 
     const viewTab = document.getElementById("ansicht-auswahl-tabbar-item-1");
@@ -405,9 +363,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
           2000
         );
 
-        const bewerbungBtn = document.getElementById(
-          "detailansicht-zur-bewerbung"
-        );
+        const bewerbungBtn = document.getElementById("detailansicht-zur-bewerbung");
         if (bewerbungBtn) {
           bewerbungBtn.click();
           await waitForElement(
@@ -436,7 +392,6 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
         const info = this.extractInfo();
         let leadAdded = false;
         if (info) {
-          // Deep Email Lookup fallback if no direct email was in the job listing
           if (!info.email && info.link && this.settings.deepEmailLookup) {
             this.sendProgress(`Checking website: ${info.company || "Company"}...`);
             info.email = await this.fallbackDeepEmailLookup(info.link, "Arbeitsagentur");
@@ -445,10 +400,7 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
           if (info.email) {
             leadAdded = this.addLead(info, true);
             if (leadAdded) {
-              console.log(
-                `[Arbeitsagentur] Extracted (${this.portalCount}/${this.targetLimit}):`,
-                info
-              );
+              console.log(`[Arbeitsagentur] Extracted (${this.portalCount}/${this.targetLimit}):`, info);
             }
           }
         }
@@ -457,8 +409,6 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
         this.currentCardIndex = i + 1;
         this.processedHits = Math.max(this.processedHits, this.currentCardIndex);
 
-        // Batch session persistence: save immediately if lead was added,
-        // periodically every 5 cards, or at the end of the current batch
         if (leadAdded || (i + 1) % 5 === 0 || i === cards.length - 1) {
           await this.saveSession({}, false);
         }
@@ -466,28 +416,19 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
 
       if (!this.canContinue()) break;
 
-      const loadMoreBtn = document.getElementById(
-        "ergebnisliste-ladeweitere-button"
-      );
+      const loadMoreBtn = document.getElementById("ergebnisliste-ladeweitere-button");
       if (loadMoreBtn && this.canContinue()) {
         const prevCount = cards.length;
         if (this.currentCardIndex <= prevCount) {
           this.currentCardIndex = prevCount;
         }
 
-        console.log(
-          `[Arbeitsagentur] Loading more results... (currentCardIndex: ${this.currentCardIndex})`
-        );
+        console.log(`[Arbeitsagentur] Loading more results... (currentCardIndex: ${this.currentCardIndex})`);
         loadMoreBtn.click();
-        await waitForElement(
-          () => {
-            const newCards = document.querySelectorAll(
-              '[id^="ergebnisliste-item-"]'
-            );
-            return newCards.length > prevCount ? newCards[prevCount] : null;
-          },
-          5000
-        );
+        await waitForElement(() => {
+          const newCards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
+          return newCards.length > prevCount ? newCards[prevCount] : null;
+        }, 5000);
         await sleep(300);
       } else if (!loadMoreBtn) {
         console.log("[Arbeitsagentur] No more results available.");
@@ -499,11 +440,6 @@ var ArbeitsagenturScraper = (typeof window !== "undefined" && window.Arbeitsagen
   }
 }
 
-if (typeof window !== "undefined") {
-  window.ArbeitsagenturScraper = ArbeitsagenturScraper;
-}
-
-// ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
   if (!window._arbeitsagenturScraperInstance) {
     window._arbeitsagenturScraperInstance = new ArbeitsagenturScraper();
@@ -511,6 +447,3 @@ if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.run
   }
 }
 
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = { ArbeitsagenturScraper };
-}

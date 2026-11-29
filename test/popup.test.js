@@ -1,6 +1,6 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const {
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
   POPUP_STORAGE_KEYS,
   isUrlValid,
   resolveDeepEmailSetting,
@@ -8,7 +8,8 @@ const {
   computeProgressPercent,
   clampLimitWithTotal,
   resolveStartupState,
-} = require("../popup.js");
+} from "../src/popup/state.js";
+import { bindPopup } from "../src/popup/main.js";
 
 test("Popup - POPUP_STORAGE_KEYS includes activeTabId", () => {
   assert.equal(POPUP_STORAGE_KEYS.includes("activeTabId"), true);
@@ -78,10 +79,7 @@ test("Popup - isUrlValid matches supported portals and rejects unsupported pages
   assert.equal(isUrlValid(""), false);
 });
 
-test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4 portal buttons", async () => {
-  const fs = require("node:fs");
-  const path = require("node:path");
-
+test("Popup - bindPopup completes init cleanly and wires all 4 portal buttons", async () => {
   function makeEl(id = "") {
     const listeners = {};
     const classSet = new Set();
@@ -100,7 +98,14 @@ test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4
       classList: {
         add: (...c) => c.forEach((x) => classSet.add(x)),
         remove: (...c) => c.forEach((x) => classSet.delete(x)),
-        toggle: (c, f) => (f === undefined ? (classSet.has(c) ? classSet.delete(c) : classSet.add(c)) : f ? classSet.add(c) : classSet.delete(c)),
+        toggle: (c, f) =>
+          f === undefined
+            ? classSet.has(c)
+              ? classSet.delete(c)
+              : classSet.add(c)
+            : f
+              ? classSet.add(c)
+              : classSet.delete(c),
         contains: (c) => classSet.has(c),
       },
       className: "",
@@ -136,29 +141,16 @@ test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4
     return elements.get(id);
   };
 
-  let domReadyHandler = null;
   const createdTabs = [];
 
   global.window = {
-    AutoAzubiI18n: require("../popup_i18n.js"),
     matchMedia: () => ({ matches: false }),
     close: () => {},
   };
-  global.PopupMetrics = {
-    init: () => {},
-    startEtaTimer: () => {},
-    stopEtaTimer: () => {},
-    resetDisplay: () => {},
-    updateMetrics: () => {},
-    saveFinalMetrics: () => {},
-    restoreFinished: () => {},
-  };
-  global.PopupHistory = { render: () => {} };
-  global.PopupGmaps = { init: () => {} };
-  global.PopupOnboarding = { checkAndShow: () => {} };
-  global.showToast = () => {};
-  global.navigator = { language: "en-US" };
-
+  Object.defineProperty(global, "navigator", {
+    value: { language: "en-US" },
+    configurable: true,
+  });
   global.document = {
     body: makeEl("body"),
     head: makeEl("head"),
@@ -168,11 +160,8 @@ test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4
     querySelectorAll: () => [],
     createElement: () => makeEl(),
     createDocumentFragment: () => makeEl(),
-    addEventListener: (ev, fn) => {
-      if (ev === "DOMContentLoaded") domReadyHandler = fn;
-    },
+    addEventListener: () => {},
   };
-
   global.chrome = {
     tabs: {
       query: async () => [{ id: 1, url: "https://example.com" }],
@@ -181,7 +170,7 @@ test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4
     },
     storage: {
       local: {
-        get: (keys, cb) => cb({}),
+        get: (keys, cb) => cb({ onboardingDone: true }),
         set: (obj, cb) => {
           if (cb) cb();
         },
@@ -200,14 +189,7 @@ test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4
     },
   };
 
-  // Load fresh popup.js in browser-like global scope
-  const popupCode = fs.readFileSync(path.join(__dirname, "../popup.js"), "utf8");
-  const fn = new Function("module", "exports", popupCode);
-  const fakeModule = { exports: {} };
-  fn(fakeModule, fakeModule.exports);
-
-  assert.equal(typeof domReadyHandler, "function");
-  await domReadyHandler();
+  await bindPopup();
 
   getEl("arbeitsagentur-btn").click();
   getEl("ausbildung-btn").click();
@@ -221,4 +203,3 @@ test("Popup - DOMContentLoaded completes init without TDZ errors and wires all 4
     "https://www.azubi.de/ausbildungsplatz",
   ]);
 });
-

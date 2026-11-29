@@ -1,11 +1,15 @@
-// ausbildung_script.js - Scraper for ausbildung.de using Unified BaseScraper
-// PAGINATION STRATEGY: Direct in-memory URL pagination with fetchWithRetry.
-// Server-rendered search pages return all job links reliably via SSR HTML.
-// We fetch pages in the background without disruptive window.location.href reloads,
-// eliminating Next.js hydration race conditions, tab flickering, and session loss.
-// Fallback: If fetch has no links, checks live DOM and 'Mehr Ergebnisse laden' button.
+import { BaseScraper } from "../core/base_scraper.js";
+import { fetchWithRetry } from "../core/crawler.js";
+import { parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
+import { extractEmailFromHtml } from "../core/email.js";
+import {
+  extractAddressFromDoc,
+  extractCompanyFromDoc,
+  extractPhoneFromHtml,
+  resolveCompanyWebsite,
+} from "../core/extractors.js";
 
-var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScraper) || class AusbildungScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
+export class AusbildungScraper extends BaseScraper {
   constructor() {
     super({
       portalSource: "Ausbildung.de",
@@ -21,9 +25,6 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
     this.MAX_DRY_PAGES = 20;
   }
 
-  /**
-   * Extract job listing links from an HTML document.
-   */
   extractJobLinksFromDoc(doc) {
     const links = new Set();
     if (!doc) return [];
@@ -31,8 +32,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
       const href = a.getAttribute("href");
       if (!href) return;
       let url = resolveHref(href, "https://www.ausbildung.de");
-      url = url.split("?")[0]; // strip tracking query params
-      // Ensure it's a specific job listing, not the directory root
+      url = url.split("?")[0];
       if (url.includes("/stellen/") && !url.endsWith("/stellen/")) {
         links.add(url);
       }
@@ -40,9 +40,6 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
     return Array.from(links);
   }
 
-  /**
-   * Helper to find 'Mehr Ergebnisse laden' button on the live page.
-   */
   findLoadMoreButton() {
     const explicit = document.querySelector(
       'button[data-testid*="load-more"], button[data-testid*="pagination-more"], button[class*="loadMore"], button[class*="LoadMore"]'
@@ -51,9 +48,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
       return explicit;
     }
 
-    const buttons = Array.from(
-      document.querySelectorAll('button, a[role="button"], div[role="button"]')
-    );
+    const buttons = Array.from(document.querySelectorAll('button, a[role="button"], div[role="button"]'));
     for (const btn of buttons) {
       if (btn.disabled || btn.offsetParent === null) continue;
       const txt = (btn.textContent || "").trim().toLowerCase();
@@ -70,9 +65,6 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
     return null;
   }
 
-  /**
-   * Restore portal-specific session state on tab reload/resume.
-   */
   async onSessionRecovered(session) {
     this.baseUrl = session.baseUrl || "";
     this.page = session.page || 1;
@@ -82,23 +74,20 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
     await super.onSessionRecovered(session);
   }
 
-  /**
-   * Save session snapshot including pagination progress.
-   */
-  async saveSession(extra = {}) {
-    return super.saveSession({
-      baseUrl: this.baseUrl,
-      page: this.page,
-      processedLinks: Array.from(this.processedLinks),
-      dryPageCount: this.dryPageCount,
-      emptyPageCount: this.emptyPageCount,
-      ...extra,
-    });
+  async saveSession(extra = {}, includeData = true) {
+    return super.saveSession(
+      {
+        baseUrl: this.baseUrl,
+        page: this.page,
+        processedLinks: Array.from(this.processedLinks),
+        dryPageCount: this.dryPageCount,
+        emptyPageCount: this.emptyPageCount,
+        ...extra,
+      },
+      includeData
+    );
   }
 
-  /**
-   * Count total available positions on page.
-   */
   async countResults() {
     await sleep(800);
     const headlineSelectors = [
@@ -114,9 +103,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
       const el = document.querySelector(sel);
       if (!el) continue;
       const text = el.innerText || el.textContent || "";
-      const match = text.match(
-        /([\d.,]+)\s*(freie|Ausbildung|Stellen|Ergebnisse|results)/i
-      );
+      const match = text.match(/([\d.,]+)\s*(freie|Ausbildung|Stellen|Ergebnisse|results)/i);
       if (match) return parseInt(match[1].replace(/[.,]/g, ""), 10);
       const numMatch = text.match(/^([\d.,]+)/);
       if (numMatch) return parseInt(numMatch[1].replace(/[.,]/g, ""), 10);
@@ -124,27 +111,19 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
     return this.extractJobLinksFromDoc(document).length;
   }
 
-  /**
-   * Core scraping loop implementation.
-   */
   async scrape() {
-    // Determine base search URL
     if (!this.baseUrl) {
       const url = new URL(window.location.href);
       url.searchParams.delete("page");
       this.baseUrl = url.toString();
-      this.page = parseInt(
-        new URL(window.location.href).searchParams.get("page") || "1",
-        10
-      );
+      this.page = parseInt(new URL(window.location.href).searchParams.get("page") || "1", 10);
     }
 
-    // Wait briefly for live DOM to settle if starting on page 1 with 0 links
     if (this.page === 1 && this.extractJobLinksFromDoc(document).length === 0) {
       await waitForElement('a[href*="/stellen/"]', 3000);
     }
 
-    await this.saveSession();
+    await this.saveSession({}, false);
 
     while (this.canContinue()) {
       if (!(await this.waitIfPaused())) return;
@@ -152,15 +131,11 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
       let pageDoc = null;
       let jobLinks = [];
 
-      // If on page 1 and live DOM already has job links, use live DOM
       if (this.page === 1 && this.extractJobLinksFromDoc(document).length > 0) {
         pageDoc = document;
-        jobLinks = this.extractJobLinksFromDoc(pageDoc).filter(
-          (l) => !this.processedLinks.has(l)
-        );
+        jobLinks = this.extractJobLinksFromDoc(pageDoc).filter((l) => !this.processedLinks.has(l));
       }
 
-      // If not page 1 or live DOM had no unvisited links, fetch via URL
       if (jobLinks.length === 0) {
         const pageUrl = this.buildPageUrl(this.baseUrl, this.page);
         console.log(`[Ausbildung] Fetching page ${this.page}: ${pageUrl}`);
@@ -170,65 +145,49 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
           const res = await fetchWithRetry(pageUrl, {
             credentials: "include",
             headers: {
-              Accept:
-                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+              Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
           });
           if (res.ok) {
             const html = await res.text();
             pageDoc = parseHtml(html);
-            jobLinks = this.extractJobLinksFromDoc(pageDoc).filter(
-              (l) => !this.processedLinks.has(l)
-            );
+            jobLinks = this.extractJobLinksFromDoc(pageDoc).filter((l) => !this.processedLinks.has(l));
           } else {
-            console.warn(
-              `[Ausbildung] Page fetch failed with status ${res.status}: ${pageUrl}`
-            );
+            console.warn(`[Ausbildung] Page fetch failed with status ${res.status}: ${pageUrl}`);
           }
         } catch (err) {
           console.error(`[Ausbildung] Error fetching page ${pageUrl}:`, err);
         }
       }
 
-      // Fallback: If still no links, try checking live DOM or clicking 'Mehr Ergebnisse laden'
       if (jobLinks.length === 0) {
-        const liveNewLinks = this.extractJobLinksFromDoc(document).filter(
-          (l) => !this.processedLinks.has(l)
-        );
+        const liveNewLinks = this.extractJobLinksFromDoc(document).filter((l) => !this.processedLinks.has(l));
         if (liveNewLinks.length > 0) {
           jobLinks = liveNewLinks;
         } else {
           const loadMoreBtn = this.findLoadMoreButton();
           if (loadMoreBtn) {
-            console.log(
-              "[Ausbildung] Attempting to click 'Mehr Ergebnisse laden' button on live page..."
-            );
+            console.log("[Ausbildung] Attempting to click 'Mehr Ergebnisse laden' button on live page...");
             loadMoreBtn.scrollIntoView({ behavior: "smooth", block: "center" });
             await sleep(300);
             loadMoreBtn.click();
             await sleep(2000);
-            jobLinks = this.extractJobLinksFromDoc(document).filter(
-              (l) => !this.processedLinks.has(l)
-            );
+            jobLinks = this.extractJobLinksFromDoc(document).filter((l) => !this.processedLinks.has(l));
           }
         }
       }
 
-      console.log(
-        `[Ausbildung] Page ${this.page}: ${jobLinks.length} new links found`
-      );
+      console.log(`[Ausbildung] Page ${this.page}: ${jobLinks.length} new links found`);
 
       if (jobLinks.length === 0) {
         this.emptyPageCount++;
-        console.log(
-          `[Ausbildung] Empty page ${this.emptyPageCount}/${this.MAX_EMPTY_PAGES} on page ${this.page}`
-        );
+        console.log(`[Ausbildung] Empty page ${this.emptyPageCount}/${this.MAX_EMPTY_PAGES} on page ${this.page}`);
         if (this.emptyPageCount >= this.MAX_EMPTY_PAGES) {
           console.log("[Ausbildung] No more results found. Scraping complete.");
           break;
         }
         this.page++;
-        await this.saveSession();
+        await this.saveSession({}, false);
         continue;
       }
 
@@ -250,9 +209,7 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
             headers: { Accept: "text/html,application/xhtml+xml" },
           });
           if (!response.ok) {
-            console.warn(
-              `[Ausbildung] Fetch failed (${response.status}): ${jobUrl}`
-            );
+            console.warn(`[Ausbildung] Fetch failed (${response.status}): ${jobUrl}`);
             continue;
           }
 
@@ -262,7 +219,6 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
           let email = extractEmailFromHtml(html, "ausbildung.de");
           const website = await resolveCompanyWebsite(doc, "ausbildung.de");
 
-          // Deep Email Lookup fallback if no direct email is in the job card
           if (!email && website) {
             email = await this.fallbackDeepEmailLookup(website, "Ausbildung");
           }
@@ -270,14 +226,11 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
           if (!email) continue;
 
           let company = extractCompanyFromDoc(doc);
-          // Fallback: use job title as company name when company can't be found
           if (!company) {
             const titleEl = doc.querySelector("h1") || doc.querySelector("title");
             if (titleEl) {
               let title = titleEl.textContent.trim();
-              title = title
-                .replace(/\s*[|–—-]\s*(ausbildung\.de|ausbildung).*$/i, "")
-                .trim();
+              title = title.replace(/\s*[|–—-]\s*(ausbildung\.de|ausbildung).*$/i, "").trim();
               if (title && title.length < 120) company = title;
             }
           }
@@ -299,31 +252,23 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
           );
 
           if (added) {
-            console.log(
-              `[Ausbildung] ✓ (${this.portalCount}/${this.targetLimit}): ${company} <${email}>`
-            );
+            console.log(`[Ausbildung] ✓ (${this.portalCount}/${this.targetLimit}): ${company} <${email}>`);
             await this.saveSession({}, false);
           }
         } catch (err) {
           console.error(`[Ausbildung] Error processing ${jobUrl}:`, err);
         }
 
-        // Anti-bot jitter
         await sleep(Math.floor(Math.random() * 250) + 200);
       }
 
       if (!this.canContinue()) break;
 
-      // Check if this page was dry (no new emails found)
       if (this.scrapedData.length === countBefore) {
         this.dryPageCount++;
-        console.log(
-          `[Ausbildung] Dry page ${this.dryPageCount}/${this.MAX_DRY_PAGES} (page ${this.page} had no emails)`
-        );
+        console.log(`[Ausbildung] Dry page ${this.dryPageCount}/${this.MAX_DRY_PAGES} (page ${this.page} had no emails)`);
         if (this.dryPageCount >= this.MAX_DRY_PAGES) {
-          console.log(
-            `[Ausbildung] Too many dry pages. Finishing with ${this.scrapedData.length} results.`
-          );
+          console.log(`[Ausbildung] Too many dry pages. Finishing with ${this.scrapedData.length} results.`);
           this.sendProgress("Done — no more emails found");
           break;
         }
@@ -342,11 +287,6 @@ var AusbildungScraper = (typeof window !== "undefined" && window.AusbildungScrap
   }
 }
 
-if (typeof window !== "undefined") {
-  window.AusbildungScraper = AusbildungScraper;
-}
-
-// ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
   if (!window._ausbildungScraperInstance) {
     window._ausbildungScraperInstance = new AusbildungScraper();
@@ -354,6 +294,3 @@ if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.run
   }
 }
 
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = { AusbildungScraper };
-}

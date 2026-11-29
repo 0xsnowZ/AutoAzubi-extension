@@ -1,41 +1,11 @@
-/**
- * popup_csv.js — CSV & Excel export logic for AutoAzubi popup
- * Loaded before popup.js. Exposes: window.downloadCSV(data), window.downloadExcel(data)
- */
+import { decodeHtmlEntities } from "../core/dom.js";
+import { EMAIL_VALIDATION_REGEX } from "../core/email.js";
 
-// ── Shared Helpers ──────────────────────────────────────────────────────────────
-
-// Reusable element or fallback for decoding HTML entities
-var _exportDecodeEl = (typeof window !== "undefined" && window._exportDecodeEl) || (typeof document !== "undefined" ? document.createElement("textarea") : null);
-if (typeof window !== "undefined") window._exportDecodeEl = _exportDecodeEl;
-function _decodeEntities(str) {
-  if (!str) return "";
-  if (typeof decodeHtmlEntities === "function") {
-    return decodeHtmlEntities(str);
-  }
-  if (_exportDecodeEl) {
-    _exportDecodeEl.innerHTML = str;
-    return _exportDecodeEl.value;
-  }
-  return str
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&#039;|&apos;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&auml;/g, "ä")
-    .replace(/&ouml;/g, "ö")
-    .replace(/&uuml;/g, "ü")
-    .replace(/&Auml;/g, "Ä")
-    .replace(/&Ouml;/g, "Ö")
-    .replace(/&Uuml;/g, "Ü")
-    .replace(/&szlig;/g, "ß")
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(parseInt(dec, 10)));
+export function _decodeEntities(str) {
+  return decodeHtmlEntities(str);
 }
 
-function _splitAddress(raw) {
+export function _splitAddress(raw) {
   const addr = (raw || "").trim();
   const threePartMatch = addr.match(/^(.+?),\s*(\d{5}),\s*(.+)$/);
   if (threePartMatch) {
@@ -61,23 +31,26 @@ function _splitAddress(raw) {
   if (plzOnly) {
     return { street: "", plz: plzOnly[1], city: plzOnly[2].trim() };
   }
-  // Single city fallback: no digits, no common street markers, not a remote/region keyword
-  const hasStreetMarker = /\b(str|str\.|straße|strasse|weg|allee|platz|gasse|ring|damm|ufer|chaussee|zeile|hof|markt)\b/i.test(addr);
-  const isSpecialLocation = /\b(remote|deutschlandweit|bundesweit|homeoffice|standort|nach vereinbarung)\b|\//i.test(addr);
+  const hasStreetMarker = /\b(str|str\.|straße|strasse|weg|allee|platz|gasse|ring|damm|ufer|chaussee|zeile|hof|markt)\b/i.test(
+    addr
+  );
+  const isSpecialLocation = /\b(remote|deutschlandweit|bundesweit|homeoffice|standort|nach vereinbarung)\b|\//i.test(
+    addr
+  );
   if (!/\d/.test(addr) && !hasStreetMarker && !isSpecialLocation && addr.length > 0) {
     return { street: "", plz: "", city: addr };
   }
   return { street: addr, plz: "", city: "" };
 }
 
-function _cleanPhone(raw) {
+export function _cleanPhone(raw) {
   return (raw || "")
     .replace(/^Tel\.\s*/i, "")
     .replace(/\s*Gratis anrufen!?\s*$/i, "")
     .trim();
 }
 
-function _deduplicateData(data) {
+export function _deduplicateData(data) {
   const seenEmails = new Set();
   const seenCompanyAddr = new Set();
   return data.filter((row) => {
@@ -90,14 +63,17 @@ function _deduplicateData(data) {
       seenEmails.add(email);
       return true;
     }
-    const key = `${company.toLowerCase().replace(/\s+/g, ' ')}|${(row.address || "").trim().toLowerCase().replace(/\s+/g, ' ')}`;
+    const key = `${company.toLowerCase().replace(/\s+/g, " ")}|${(row.address || "")
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/g, " ")}`;
     if (seenCompanyAddr.has(key)) return false;
     seenCompanyAddr.add(key);
     return true;
   });
 }
 
-var _exportHeaders = [
+export const _exportHeaders = [
   "Company Name",
   "Email",
   "Street",
@@ -110,7 +86,7 @@ var _exportHeaders = [
   "Extracted Date",
 ];
 
-function _rowToArray(row) {
+export function _rowToArray(row) {
   const contact = _decodeEntities(row.contact || "");
   const addr = _splitAddress(_decodeEntities(row.address || ""));
   return [
@@ -127,34 +103,18 @@ function _rowToArray(row) {
   ];
 }
 
-// ── Clipboard & CSV Exports ──────────────────────────────────────────────────────
-
-/**
- * Extract unique, valid email addresses from scraped lead objects.
- * @param {Array<Object>} data - Array of scraped lead objects
- * @returns {Array<string>} Array of unique email addresses
- */
-function _extractUniqueEmails(data) {
-  const emailRe = typeof EMAIL_VALIDATION_REGEX !== "undefined"
-    ? EMAIL_VALIDATION_REGEX
-    : /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}$/;
+export function _extractUniqueEmails(data) {
   const emails = new Set();
   (data || []).forEach((row) => {
     const raw = (row.email || "").trim().toLowerCase();
-    if (raw && emailRe.test(raw)) {
+    if (raw && EMAIL_VALIDATION_REGEX.test(raw)) {
       emails.add(raw);
     }
   });
   return Array.from(emails);
 }
 
-/**
- * Copy all unique scraped emails to the clipboard formatted as comma-separated list.
- * e.g., "email1@corp.de, email2@corp.de"
- * @param {Array<Object>} data - Array of scraped lead objects
- * @returns {Promise<{ success: boolean, count: number, text: string }>}
- */
-function copyEmailsToClipboard(data) {
+export function copyEmailsToClipboard(data) {
   const uniqueEmails = _extractUniqueEmails(data);
   if (uniqueEmails.length === 0) {
     return Promise.resolve({ success: false, count: 0, text: "" });
@@ -187,13 +147,7 @@ function copyEmailsToClipboard(data) {
   }
 }
 
-/**
- * Sanitize a CSV cell to prevent CSV Formula Injection (CWE-1236).
- * Formulas starting with =, +, -, @, \t, or \r are prefixed with an apostrophe.
- * @param {*} val - Cell value
- * @returns {string} - Sanitized string
- */
-function _sanitizeCsvCell(val) {
+export function _sanitizeCsvCell(val) {
   let str = String(val === null || val === undefined ? "" : val);
   if (/^[=+\-@\t\r]/.test(str)) {
     str = "'" + str;
@@ -201,11 +155,7 @@ function _sanitizeCsvCell(val) {
   return str;
 }
 
-/**
- * Download scraped data as a clean UTF-8 CSV file with BOM for Excel compatibility.
- * @param {Array<Object>} data - Array of scraped lead objects
- */
-function downloadCSV(data) {
+export function downloadCSV(data) {
   data = _deduplicateData(data);
   const rows = [_exportHeaders, ...data.map(_rowToArray)];
 
@@ -234,14 +184,7 @@ function downloadCSV(data) {
   URL.revokeObjectURL(url);
 }
 
-// ── Excel Export ─────────────────────────────────────────────────────────────────
-
-/**
- * Download scraped data as a properly formatted .xlsx file using SheetJS.
- * Handles German umlauts correctly — no encoding issues in Excel.
- * @param {Array<Object>} data - Array of scraped lead objects
- */
-function downloadExcel(data) {
+export function downloadExcel(data) {
   if (typeof XLSX === "undefined") {
     console.error("SheetJS not loaded — cannot export Excel.");
     return;
@@ -251,8 +194,6 @@ function downloadExcel(data) {
   const rows = [_exportHeaders, ...dataRows];
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
-
-  // Auto-size columns based on precomputed rows (avoids redundant O(M * N) row parsing)
   ws["!cols"] = _exportHeaders.map((h, colIdx) => {
     let maxLen = h.length;
     for (let r = 0; r < dataRows.length; r++) {
@@ -265,36 +206,6 @@ function downloadExcel(data) {
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Leads");
 
-  XLSX.writeFile(
-    wb,
-    `autoazubi_leads_${new Date().toISOString().slice(0, 10)}.xlsx`,
-  );
+  XLSX.writeFile(wb, `autoazubi_leads_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
-
-// Expose on window if in browser environment
-if (typeof window !== "undefined") {
-  window._decodeEntities = _decodeEntities;
-  window._sanitizeCsvCell = _sanitizeCsvCell;
-  window.downloadCSV = downloadCSV;
-  window.downloadExcel = downloadExcel;
-  window.copyEmailsToClipboard = copyEmailsToClipboard;
-}
-
-// Expose on module.exports for Node unit tests
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = {
-    _decodeEntities,
-    _splitAddress,
-    _cleanPhone,
-    _deduplicateData,
-    _rowToArray,
-    _extractUniqueEmails,
-    _exportHeaders,
-    _sanitizeCsvCell,
-    downloadCSV,
-    downloadExcel,
-    copyEmailsToClipboard,
-  };
-}
-
 

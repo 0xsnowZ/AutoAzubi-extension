@@ -1,6 +1,6 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const i18n = require("../popup_i18n.js");
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AutoAzubiI18n as i18n } from "../src/popup/i18n.js";
 
 test("i18n - all 4 locales are present", () => {
   const locales = Object.keys(i18n);

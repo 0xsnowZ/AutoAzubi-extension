@@ -2,10 +2,16 @@
   "name": "autoazubi-extractor",
   "version": "1.1.0",
   "private": true,
+  "type": "module",
   "description": "Manifest V3 browser extension for extracting German apprenticeship and business leads",
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
     "test": "node --test test/*.test.js",
-    "package": "mkdir -p dist && zip -r dist/autoazubi-extension.zip manifest.json background.js utils.js *_script.js popup.html popup*.js welcome.html styles.css fonts.css fonts/ icons/ captcha.mp3 finished.mp3 xlsx.mini.min.js"
+    "package": "rm -f dist/autoazubi-extension.zip && npm run build && zip -r dist/autoazubi-extension.zip manifest.json popup.html welcome.html styles.css fonts.css fonts/ icons/ captcha.mp3 finished.mp3 xlsx.mini.min.js dist/*.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "linkedom": "^0.18.15"
   }
 }
-

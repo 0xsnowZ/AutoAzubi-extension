@@ -1,9 +1,6 @@
-/**
- * popup_gmaps.js — Google Maps tab logic for AutoAzubi popup
- * Handles autocomplete, search, and industry/city suggestion lists.
- * Loaded before popup.js. Exposes: window.PopupGmaps
- */
-window.PopupGmaps = {
+import { showToast } from "./toast.js";
+
+export const PopupGmaps = {
   INDUSTRIES: [
     "Systemintegration",
     "Softwareentwicklung",
@@ -25,7 +22,7 @@ window.PopupGmaps = {
     "KFZ",
     "Automobil",
     "Marketing",
-    "Handwerk"
+    "Handwerk",
   ],
 
   CITIES: [
@@ -52,20 +49,22 @@ window.PopupGmaps = {
     "Karlsruhe",
     "Mannheim",
     "Augsburg",
-    "Wiesbaden"
+    "Wiesbaden",
   ],
 
-  /**
-   * Set up a custom autocomplete dropdown on an input element.
-   * @param {HTMLInputElement} inputEl - Input to attach autocomplete to
-   * @param {HTMLElement} dropdownEl - Dropdown container element
-   * @param {string[]} list - Array of suggestion strings
-   * @param {Function} [onSelect] - Callback when an item is selected
-   */
   setupAutocomplete(inputEl, dropdownEl, list, onSelect, getI18nString) {
     if (!inputEl || !dropdownEl) return;
     let selectedIndex = -1;
     const _getStr = getI18nString || ((key) => key);
+
+    function updateSelection(items) {
+      items.forEach((it, idx) => {
+        it.classList.toggle("active", idx === selectedIndex);
+        if (idx === selectedIndex) {
+          it.scrollIntoView({ block: "nearest" });
+        }
+      });
+    }
 
     function renderOptions(filterText = "") {
       const query = filterText.toLowerCase().trim();
@@ -128,15 +127,6 @@ window.PopupGmaps = {
       }
     });
 
-    function updateSelection(items) {
-      items.forEach((it, idx) => {
-        it.classList.toggle("active", idx === selectedIndex);
-        if (idx === selectedIndex) {
-          it.scrollIntoView({ block: "nearest" });
-        }
-      });
-    }
-
     document.addEventListener("click", (e) => {
       if (!inputEl.contains(e.target) && !dropdownEl.contains(e.target)) {
         dropdownEl.classList.add("hidden");
@@ -144,31 +134,32 @@ window.PopupGmaps = {
     });
   },
 
-  /**
-   * Initialize the Google Maps tab: autocomplete, keyboard nav, search button, and restore state.
-   * @param {Object} opts
-   * @param {HTMLInputElement} opts.keywordInput - Industry keyword input
-   * @param {HTMLInputElement} opts.cityInput - City input
-   * @param {HTMLElement} opts.keywordDropdown - Keyword autocomplete dropdown
-   * @param {HTMLElement} opts.cityDropdown - City autocomplete dropdown
-   * @param {HTMLButtonElement} opts.searchBtn - Search button
-   * @param {HTMLElement} opts.toastContainer - Toast container for validation messages
-   * @param {Function} opts.getI18nString - Function(key) returning translated string
-   * @param {Function} opts.onSearchComplete - Callback after search tab is opened
-   */
   init(opts) {
-    const { keywordInput, cityInput, keywordDropdown, cityDropdown, searchBtn, toastContainer, getI18nString, onSearchComplete } = opts;
+    const {
+      keywordInput,
+      cityInput,
+      keywordDropdown,
+      cityDropdown,
+      searchBtn,
+      toastContainer,
+      getI18nString,
+      onSearchComplete,
+    } = opts;
 
-    // Set up autocomplete dropdowns
-    this.setupAutocomplete(keywordInput, keywordDropdown, this.INDUSTRIES, () => {
-      if (cityInput && !cityInput.value.trim()) {
-        cityInput.focus();
-      }
-    }, getI18nString);
+    this.setupAutocomplete(
+      keywordInput,
+      keywordDropdown,
+      this.INDUSTRIES,
+      () => {
+        if (cityInput && !cityInput.value.trim()) {
+          cityInput.focus();
+        }
+      },
+      getI18nString
+    );
 
     this.setupAutocomplete(cityInput, cityDropdown, this.CITIES, null, getI18nString);
 
-    // Restore last searched values on startup
     chrome.storage.local.get(["lastGmapsKw", "lastGmapsCity"], (res) => {
       if (res.lastGmapsKw && keywordInput && !keywordInput.value) {
         keywordInput.value = res.lastGmapsKw;
@@ -178,7 +169,6 @@ window.PopupGmaps = {
       }
     });
 
-    // Keyboard: Enter on keyword → focus city (or trigger search)
     if (keywordInput) {
       keywordInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && (!keywordDropdown || keywordDropdown.classList.contains("hidden"))) {
@@ -192,7 +182,6 @@ window.PopupGmaps = {
       });
     }
 
-    // Keyboard: Enter on city → trigger search
     if (cityInput) {
       cityInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && (!cityDropdown || cityDropdown.classList.contains("hidden"))) {
@@ -204,7 +193,6 @@ window.PopupGmaps = {
       });
     }
 
-    // Search button handler
     if (searchBtn) {
       searchBtn.addEventListener("click", () => {
         const kw = (keywordInput ? keywordInput.value : "").trim();
@@ -226,17 +214,15 @@ window.PopupGmaps = {
           return;
         }
 
-        // Save exact query to storage so the scraper doesn't rely on Google Maps URL parsing
-        chrome.storage.local.set(
-          { lastGmapsKw: kw, lastGmapsCity: city },
-          () => {
-            const searchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(kw)}+in+${encodeURIComponent(city)}`;
-            chrome.tabs.create({ url: searchUrl });
-            // Auto-switch to Job Portals tab so user is ready to scrape
-            if (onSearchComplete) onSearchComplete();
-          },
-        );
+        chrome.storage.local.set({ lastGmapsKw: kw, lastGmapsCity: city }, () => {
+          const searchUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+            kw
+          )}+in+${encodeURIComponent(city)}`;
+          chrome.tabs.create({ url: searchUrl });
+          if (onSearchComplete) onSearchComplete();
+        });
       });
     }
   },
 };
+

@@ -1,4 +1,15 @@
-var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) || class AubiPlusScraper extends (typeof BaseScraper !== "undefined" ? BaseScraper : (typeof window !== "undefined" && window.BaseScraper)) {
+import { BaseScraper } from "../core/base_scraper.js";
+import { fetchWithRetry } from "../core/crawler.js";
+import { parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
+import { extractEmailFromHtml } from "../core/email.js";
+import {
+  extractAddressFromDoc,
+  extractCompanyFromDoc,
+  extractPhoneFromHtml,
+  resolveCompanyWebsite,
+} from "../core/extractors.js";
+
+export class AubiPlusScraper extends BaseScraper {
   constructor() {
     super({
       portalSource: "Aubi-Plus.de",
@@ -14,9 +25,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     this.BATCH_SIZE = 5;
   }
 
-  /**
-   * Reset scraper state and saved session.
-   */
   async reset() {
     this.currentPage = 1;
     this.currentPageUrl = "";
@@ -26,20 +34,12 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     await super.reset();
   }
 
-  /**
-   * Apply portal filters on the live page (e.g. only vocational training).
-   */
   async applyFilters() {
     const dropdownBtn = await waitForElement(".btn-filter", 5000);
     if (dropdownBtn) {
       dropdownBtn.click();
-      const ausbildungCheckbox = await waitForElement(
-        "#fTyp_ausbildung",
-        3000
-      );
-      const ausbildungLabel = document.querySelector(
-        'label[for="fTyp_ausbildung"]'
-      );
+      const ausbildungCheckbox = await waitForElement("#fTyp_ausbildung", 3000);
+      const ausbildungLabel = document.querySelector('label[for="fTyp_ausbildung"]');
       if (ausbildungCheckbox && ausbildungLabel) {
         if (!ausbildungCheckbox.checked) {
           ausbildungLabel.click();
@@ -49,9 +49,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     }
   }
 
-  /**
-   * Restore portal-specific session state on tab reload/resume.
-   */
   async onSessionRecovered(session) {
     this.currentPage = session.currentPage || 1;
     this.currentPageUrl = session.currentPageUrl || "";
@@ -60,29 +57,24 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     await super.onSessionRecovered(session);
   }
 
-  /**
-   * Save session snapshot.
-   */
   async saveSession(extra = {}, includeData = true) {
-    return super.saveSession({
-      currentPage: this.currentPage,
-      currentPageUrl: this.currentPageUrl || (typeof window !== "undefined" ? window.location.href : ""),
-      pageCompleted: this._pageCompleted,
-      seenUrls: Array.from(this.seenUrls),
-      ...extra,
-    }, includeData);
+    return super.saveSession(
+      {
+        currentPage: this.currentPage,
+        currentPageUrl: this.currentPageUrl || (typeof window !== "undefined" ? window.location.href : ""),
+        pageCompleted: this._pageCompleted,
+        seenUrls: Array.from(this.seenUrls),
+        ...extra,
+      },
+      includeData
+    );
   }
 
-  /**
-   * Count available search results on current page.
-   */
   async countResults() {
     await this.applyFilters();
     const titleEl =
-      (await waitForElement(
-        ".mb-0.pe-5.pe-sm-0.text-md-center.suchmaschine-title",
-        5000
-      )) || (await waitForElement(".suchmaschine-title", 2000));
+      (await waitForElement(".mb-0.pe-5.pe-sm-0.text-md-center.suchmaschine-title", 5000)) ||
+      (await waitForElement(".suchmaschine-title", 2000));
     if (titleEl) {
       const dangerSpan = titleEl.querySelector(".text-danger");
       if (dangerSpan) {
@@ -94,14 +86,10 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     return 0;
   }
 
-  /**
-   * Core scraping loop implementation with batch fetching.
-   */
   async scrape() {
     await this.applyFilters();
     await sleep(1000);
 
-    // Populate seenUrls from existing leads to prevent duplicate fetches across sessions
     for (const item of this.scrapedData) {
       if (item.link) this.seenUrls.add(item.link);
     }
@@ -109,7 +97,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
     let docToSearch = document;
     let needsNextNavigation = false;
 
-    // If resuming from a later page, fetch that page's HTML cleanly without skipping unfinished mid-page cards
     if (this.currentPage > 1 && this.currentPageUrl && typeof fetchWithRetry === "function") {
       try {
         console.log(`[AubiPlus] Resuming at page ${this.currentPage}: ${this.currentPageUrl}`);
@@ -126,39 +113,20 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
       if (!(await this.waitIfPaused())) return;
 
       if (this.currentPage > 1 && needsNextNavigation) {
-        let nextBtn =
-          docToSearch.querySelector(
-            'li.page-item:not(.disabled) a[rel="next"]'
-          ) ||
-          docToSearch.querySelector(
-            'li.page-item:not(.disabled) a.page-link[aria-label*="Next"]'
-          ) ||
-          docToSearch.querySelector(
-            'li.page-item:not(.disabled) a.page-link[aria-label*="Weiter"]'
-          ) ||
-          Array.from(
-            docToSearch.querySelectorAll(
-              "ul.pagination li.page-item:not(.disabled) a.page-link"
-            )
-          ).find(
+        const nextBtn =
+          docToSearch.querySelector('li.page-item:not(.disabled) a[rel="next"]') ||
+          docToSearch.querySelector('li.page-item:not(.disabled) a.page-link[aria-label*="Next"]') ||
+          docToSearch.querySelector('li.page-item:not(.disabled) a.page-link[aria-label*="Weiter"]') ||
+          Array.from(docToSearch.querySelectorAll("ul.pagination li.page-item:not(.disabled) a.page-link")).find(
             (a) =>
               (a.textContent || "").includes("»") ||
               (a.textContent || "").includes("Weiter") ||
               (a.textContent || "").includes("Nächste")
           );
 
-        const rawHref = nextBtn
-          ? (nextBtn.getAttribute("href") || "").trim()
-          : "";
-        if (
-          !nextBtn ||
-          !rawHref ||
-          rawHref === "#" ||
-          rawHref.startsWith("javascript:")
-        ) {
-          console.log(
-            "[AubiPlus] No next page button found or reached last page. Pagination ends."
-          );
+        const rawHref = nextBtn ? (nextBtn.getAttribute("href") || "").trim() : "";
+        if (!nextBtn || !rawHref || rawHref === "#" || rawHref.startsWith("javascript:")) {
+          console.log("[AubiPlus] No next page button found or reached last page. Pagination ends.");
           break;
         }
 
@@ -177,15 +145,12 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
       }
       needsNextNavigation = true;
 
-      const cards = docToSearch.querySelectorAll(
-        ".my-3.text-primary-dark.overflow-hidden.rounded-3"
-      );
+      const cards = docToSearch.querySelectorAll(".my-3.text-primary-dark.overflow-hidden.rounded-3");
       if (cards.length === 0) {
         console.log("[AubiPlus] No cards found on this page.");
         break;
       }
 
-      // Collect unseen card URLs without marking seen until batch finishes
       const cardUrls = [];
       const queuedOnPage = new Set();
       for (let i = 0; i < cards.length; i++) {
@@ -199,10 +164,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
         let href = linkElement.href || linkElement.getAttribute("href");
         if (!href) continue;
 
-        href = resolveHref(
-          linkElement.getAttribute("href") || href,
-          "https://www.aubi-plus.de"
-        );
+        href = resolveHref(linkElement.getAttribute("href") || href, "https://www.aubi-plus.de");
 
         if (!this.seenUrls.has(href) && !queuedOnPage.has(href)) {
           queuedOnPage.add(href);
@@ -213,9 +175,7 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
       if (cardUrls.length === 0) {
         this.emptyPageCount++;
         if (this.emptyPageCount >= this.MAX_EMPTY_PAGES) {
-          console.log(
-            `[AubiPlus] No new cards after ${this.MAX_EMPTY_PAGES} pages. Ending.`
-          );
+          console.log(`[AubiPlus] No new cards after ${this.MAX_EMPTY_PAGES} pages. Ending.`);
           break;
         }
         this._pageCompleted = true;
@@ -226,7 +186,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
 
       this.emptyPageCount = 0;
 
-      // Process in parallel batches, clamping near targetLimit to prevent overshoot
       for (let i = 0; i < cardUrls.length; ) {
         if (!this.canContinue()) break;
         if (!(await this.waitIfPaused())) return;
@@ -255,18 +214,15 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
                 extractAddressFromDoc(doc) ||
                 (() => {
                   const icons = doc.querySelectorAll(".fa-location-dot");
-                  for (let icon of icons) {
-                    if (
-                      icon.nextElementSibling &&
-                      icon.nextElementSibling.tagName === "SPAN"
-                    ) {
+                  for (const icon of icons) {
+                    if (icon.nextElementSibling && icon.nextElementSibling.tagName === "SPAN") {
                       return icon.nextElementSibling.textContent.trim();
                     }
                   }
                   return "";
                 })();
 
-              let email = extractEmailFromHtml(text, "aubi-plus.de");
+              const email = extractEmailFromHtml(text, "aubi-plus.de");
               const website = await resolveCompanyWebsite(doc, "aubi-plus.de");
               const phone =
                 (() => {
@@ -275,13 +231,9 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
                 })() || extractPhoneFromHtml(text);
 
               const contact = (() => {
-                const contactMatch = text.match(
-                  /<strong>\s*((?:Frau|Herr)\s+[^<]+?)\s*<\/strong>/i
-                );
+                const contactMatch = text.match(/<strong>\s*((?:Frau|Herr)\s+[^<]+?)\s*<\/strong>/i);
                 if (contactMatch) return contactMatch[1].trim();
-                const altMatch = text.match(
-                  /ansprechpartner[^>]*alt="([^"]+)"/i
-                );
+                const altMatch = text.match(/ansprechpartner[^>]*alt="([^"]+)"/i);
                 if (altMatch) return altMatch[1].trim();
                 return "";
               })();
@@ -302,7 +254,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
           })
         );
 
-        // Process batch results and mark completed URLs as seen
         for (const href of batch) {
           this.seenUrls.add(href);
         }
@@ -310,40 +261,33 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
           if (result.status !== "fulfilled" || !result.value) continue;
           if (!this.canContinue()) break;
 
-          const { href, companyName, address, phone, contact, website } =
-            result.value;
+          const { href, companyName, address, phone, contact, website } = result.value;
           let email = result.value.email;
 
-          // Deep Email Lookup fallback
           if (!email && website) {
             email = await this.fallbackDeepEmailLookup(website, "AubiPlus");
           }
 
           if (!email) {
-            this.sendProgress(
-              `Checking: ${companyName || "Unknown"} (no email)`
-            );
+            this.sendProgress(`Checking: ${companyName || "Unknown"} (no email)`);
             continue;
           }
 
           this.addLead(
             {
               company: companyName,
-              email: email,
-              address: address,
+              email,
+              address,
               contact: contact || "",
               link: href,
               website: website || "",
-              phone: phone,
+              phone,
             },
             true
           );
         }
 
-        // Save once per batch
         await this.saveSession({}, false);
-
-        // Anti-bot delay between batches
         await sleep(200);
       }
 
@@ -356,11 +300,6 @@ var AubiPlusScraper = (typeof window !== "undefined" && window.AubiPlusScraper) 
   }
 }
 
-if (typeof window !== "undefined") {
-  window.AubiPlusScraper = AubiPlusScraper;
-}
-
-// ─── Initialize Scraper ──────────────────────────────────────────────────────────
 if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id) {
   if (!window._aubiPlusScraperInstance) {
     window._aubiPlusScraperInstance = new AubiPlusScraper();
@@ -368,6 +307,3 @@ if (typeof window !== "undefined" && typeof chrome !== "undefined" && chrome.run
   }
 }
 
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = { AubiPlusScraper };
-}

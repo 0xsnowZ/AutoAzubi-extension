@@ -2,7 +2,7 @@
  * popup_i18n.js — Internationalization strings for AutoAzubi popup
  * Loaded before popup.js. Exposes: window.AutoAzubiI18n
  */
-const AutoAzubiI18n = {
+export const AutoAzubiI18n = {
   en: {
     titleText: "AutoAzubi Extractor",
     subtitleText: "Azubi & Business Lead Extractor",
@@ -449,10 +449,3 @@ const AutoAzubiI18n = {
   },
 };
 
-if (typeof window !== "undefined") {
-  window.AutoAzubiI18n = AutoAzubiI18n;
-}
-
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = AutoAzubiI18n;
-}

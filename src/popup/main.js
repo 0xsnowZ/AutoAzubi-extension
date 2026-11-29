@@ -1,0 +1,1182 @@
+import { AutoAzubiI18n } from "./i18n.js";
+import { _decodeEntities, copyEmailsToClipboard, downloadExcel } from "./export.js";
+import { showToast } from "./toast.js";
+import { PopupHistory } from "./history.js";
+import { PopupMetrics } from "./metrics.js";
+import { PopupGmaps } from "./gmaps.js";
+import { PopupOnboarding } from "./onboarding.js";
+import { showConflictBanner, showResumeBanner } from "./banners.js";
+import { createPreviewController } from "./preview.js";
+import {
+  POPUP_STORAGE_KEYS,
+  clampLimitWithTotal,
+  computeProgressPercent,
+  isUrlValid,
+  resolveDeepEmailSetting,
+  resolveRestoredCount,
+  resolveStartupState,
+} from "./state.js";
+
+export async function bindPopup() {
+  const i18n = AutoAzubiI18n;
+
+  // View & tab elements
+  const mainView = document.getElementById("main-view");
+  const gmapsView = document.getElementById("gmaps-view");
+  const tabJobs = document.getElementById("tab-jobs");
+  const tabGmaps = document.getElementById("tab-gmaps");
+  const tabHistory = document.getElementById("tab-history");
+  const historyView = document.getElementById("history-view");
+  const historyList = document.getElementById("history-list");
+  const historyEmpty = document.getElementById("history-empty");
+  const clearHistoryBtn = document.getElementById("clear-history-btn");
+  const tabNav = document.querySelector('[role="tablist"]');
+
+  // Scraper UI elements
+  const startBtn = document.getElementById("start-btn");
+  const stopBtn = document.getElementById("stop-btn");
+  const pauseBtn = document.getElementById("pause-btn");
+  const resumeBtn = document.getElementById("resume-btn");
+  const resetBtn = document.getElementById("reset-btn");
+  const arbeitsagenturBtn = document.getElementById("arbeitsagentur-btn");
+  const ausbildungBtn = document.getElementById("ausbildung-btn");
+  const aubiplusBtn = document.getElementById("aubiplus-btn");
+  const azubiBtn = document.getElementById("azubi-btn");
+  const downloadExcelBtn = document.getElementById("download-excel-btn");
+  const copyEmailsBtn = document.getElementById("copy-emails-btn");
+  const statusText = document.getElementById("status-text");
+  const countDisplay = document.getElementById("scraped-count");
+  const totalDisplay = document.getElementById("total-found");
+  const limitInput = document.getElementById("fetch-limit");
+  const progressRing = document.getElementById("progress-ring-fill");
+  const progressContainer = document.getElementById("progress-container");
+  const activityLog = document.getElementById("activity-log");
+  const statusCard = document.getElementById("status-card");
+  const pulseDot = document.getElementById("pulse-dot");
+  const activeSiteBadge = document.getElementById("active-site-badge");
+  const ringIdleState = document.getElementById("ring-idle-state");
+  const counterLabel = countDisplay?.parentElement?.querySelector(".counter-label");
+  const maxBtn = document.getElementById("limit-max-btn");
+  const metricsRow = document.getElementById("metrics-row");
+  const toastContainer = document.getElementById("toast-container");
+
+  // GMaps & settings elements
+  const gmapsKeyword = document.getElementById("gmaps-keyword");
+  const gmapsCity = document.getElementById("gmaps-city");
+  const gmapsSearchBtn = document.getElementById("gmaps-search-btn");
+  const notifyCaptchaCheckbox = document.getElementById("notify-captcha");
+  const notifyFinishCheckbox = document.getElementById("notify-finish");
+  const autoExportCheckbox = document.getElementById("auto-export");
+  const deepEmailLookupCheckbox = document.getElementById("deep-email-lookup");
+  const initialBtns = document.getElementById("initial-btns");
+  const ongoingBtns = document.getElementById("ongoing-btns");
+  const headerLangSelect = document.getElementById("header-lang-select");
+  const settingsLangDropdown = document.getElementById("settings-lang");
+  const themeToggleBtn = document.getElementById("theme-toggle");
+  const iconSun = document.getElementById("theme-icon-sun");
+  const iconMoon = document.getElementById("theme-icon-moon");
+  const settingsThemeDropdown = document.getElementById("settings-theme");
+
+  // Mutable state
+  let tab = null;
+  let uiPrefs = {};
+  let activePortalLabel = "";
+  let currentLang = "en";
+  let currentTheme = "system";
+  let lastMilestoneFired = 0;
+  let xlsxLoadPromise = null;
+
+  const milestones = [10, 25, 50, 100, 200, 500, 1000];
+
+  function closeAllAutocomplete() {
+    const kwDropdown = document.getElementById("gmaps-keyword-dropdown");
+    const cityDropdown = document.getElementById("gmaps-city-dropdown");
+    if (kwDropdown) kwDropdown.classList.add("hidden");
+    if (cityDropdown) cityDropdown.classList.add("hidden");
+  }
+
+  const allTabs = [tabJobs, tabGmaps, tabHistory].filter(Boolean);
+  const allPanels = [mainView, gmapsView, historyView].filter(Boolean);
+
+  function switchTab(activeTab) {
+    closeAllAutocomplete();
+    allTabs.forEach((t) => {
+      const isActive = t === activeTab;
+      t.classList.toggle("active", isActive);
+      t.setAttribute("aria-selected", String(isActive));
+      t.tabIndex = isActive ? 0 : -1;
+    });
+    allPanels.forEach((p) => p.classList.remove("active-view"));
+    const panelId = activeTab.getAttribute("aria-controls");
+    const panel = document.getElementById(panelId);
+    if (panel) panel.classList.add("active-view");
+    if (activeTab === tabHistory && historyView) {
+      PopupHistory.render(historyList, historyEmpty, currentLang);
+    }
+  }
+
+  function updateProgress() {
+    const percent = computeProgressPercent(countDisplay.innerText, limitInput.value);
+    if (progressRing) {
+      const circumference = 364.42;
+      const offset = circumference - (percent / 100) * circumference;
+      progressRing.style.strokeDashoffset = offset;
+    }
+  }
+
+  function fireMilestone() {
+    if (countDisplay) {
+      countDisplay.classList.add("milestone-pop");
+      setTimeout(() => countDisplay.classList.remove("milestone-pop"), 600);
+    }
+    if (progressContainer) {
+      progressContainer.classList.add("milestone-ring-pulse");
+      setTimeout(() => progressContainer.classList.remove("milestone-ring-pulse"), 800);
+    }
+  }
+
+  function animateCount(el, to) {
+    if (!el) return;
+    if (el._countTimer) {
+      clearInterval(el._countTimer);
+      el._countTimer = null;
+    }
+    const from = parseInt(el.innerText) || 0;
+    if (from === to) return;
+    const duration = 400;
+    const steps = Math.min(Math.abs(to - from), 20);
+    const stepTime = duration / steps;
+    let current = from;
+    const inc = (to - from) / steps;
+    el._countTimer = setInterval(() => {
+      current += inc;
+      el.innerText = Math.round(current);
+      if ((inc > 0 && current >= to) || (inc < 0 && current <= to)) {
+        el.innerText = to;
+        clearInterval(el._countTimer);
+        el._countTimer = null;
+        if (el === countDisplay && to > from) {
+          for (const m of milestones) {
+            if (to >= m && from < m && m > lastMilestoneFired) {
+              lastMilestoneFired = m;
+              fireMilestone();
+              break;
+            }
+          }
+        }
+      }
+    }, stepTime);
+  }
+
+  function detectActivePortal(url) {
+    const map = [
+      { id: "arbeitsagentur-btn", label: "Arbeitsagentur", test: (u) => u.includes("arbeitsagentur.de") },
+      { id: "ausbildung-btn", label: "Ausbildung.de", test: (u) => u.includes("ausbildung.de") },
+      { id: "aubiplus-btn", label: "Aubi-Plus.de", test: (u) => u.includes("aubi-plus.de") },
+      { id: "azubi-btn", label: "Azubi.de", test: (u) => u.includes("azubi.de") },
+      {
+        id: null,
+        label: "Google Maps",
+        test: (u) => u.includes("google.com/maps") || u.includes("google.de/maps") || u.includes("dasoertliche.de"),
+      },
+    ];
+    let matched = null;
+    map.forEach(({ id, label, test }) => {
+      const btn = id ? document.getElementById(id) : null;
+      if (url && test(url)) {
+        if (btn) btn.classList.add("portal-active");
+        matched = label;
+      } else if (btn) {
+        btn.classList.remove("portal-active");
+      }
+    });
+    if (activeSiteBadge) {
+      if (matched) {
+        activeSiteBadge.innerText = matched;
+        activeSiteBadge.classList.remove("hidden");
+      } else {
+        activeSiteBadge.classList.add("hidden");
+      }
+    }
+    return matched;
+  }
+
+  function getDefaultBrowserLanguage() {
+    try {
+      const browserLang = (
+        (typeof chrome !== "undefined" &&
+          chrome.i18n &&
+          typeof chrome.i18n.getUILanguage === "function" &&
+          chrome.i18n.getUILanguage()) ||
+        navigator.language ||
+        navigator.userLanguage ||
+        "en"
+      ).toLowerCase();
+
+      if (browserLang.startsWith("de")) return "de";
+      if (browserLang.startsWith("fr")) return "fr";
+      if (browserLang.startsWith("ar")) return "ar";
+      if (browserLang.startsWith("en")) return "en";
+    } catch (e) {
+      console.warn("Failed to detect browser language", e);
+    }
+    return "en";
+  }
+
+  function applyLanguage(lang) {
+    if (!lang || !i18n[lang]) {
+      lang = getDefaultBrowserLanguage();
+    }
+    currentLang = lang;
+    document.body.dir = lang === "ar" ? "rtl" : "ltr";
+    document.body.dataset.lang = lang;
+    document.documentElement.lang = lang;
+
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const key = el.getAttribute("data-i18n");
+      if (i18n[lang][key]) {
+        el.innerText = i18n[lang][key];
+      }
+    });
+
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-placeholder");
+      if (i18n[lang][key]) {
+        el.placeholder = i18n[lang][key];
+      }
+    });
+
+    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      const key = el.getAttribute("data-i18n-html");
+      if (i18n[lang][key]) {
+        el.innerHTML = i18n[lang][key];
+      }
+    });
+
+    if (settingsLangDropdown) settingsLangDropdown.value = lang;
+    if (headerLangSelect) headerLangSelect.value = lang;
+
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ uiLang: lang });
+    }
+
+    const statusClass = statusText.className;
+    if (statusClass.includes("status-idle")) statusText.innerText = i18n[lang]["statusIdle"];
+    else if (statusClass.includes("status-running")) statusText.innerText = i18n[lang]["statusRunning"];
+    else if (statusClass.includes("status-finished")) statusText.innerText = i18n[lang]["statusFinished"];
+    else if (statusClass.includes("status-paused")) {
+      const isWaitingCaptcha = Object.values(i18n).some((dict) => statusText.innerText === dict.waitingCaptcha);
+      statusText.innerText = isWaitingCaptcha ? i18n[lang]["waitingCaptcha"] : i18n[lang]["statusPaused"];
+    }
+
+    if (historyView && historyView.classList.contains("active-view")) {
+      PopupHistory.render(historyList, historyEmpty, lang);
+    }
+  }
+
+  function applyTheme(theme) {
+    currentTheme = theme;
+    let effectiveTheme = theme;
+    if (theme === "system") {
+      const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+      effectiveTheme = prefersDark ? "dark" : "light";
+    }
+
+    if (effectiveTheme === "dark") {
+      document.body.setAttribute("data-theme", "dark");
+      iconMoon.classList.add("hidden");
+      iconSun.classList.remove("hidden");
+    } else {
+      document.body.removeAttribute("data-theme");
+      iconSun.classList.add("hidden");
+      iconMoon.classList.remove("hidden");
+    }
+
+    if (settingsThemeDropdown) {
+      settingsThemeDropdown.value = theme;
+    }
+    chrome.storage.local.set({ uiTheme: theme });
+  }
+
+  function setRingMode(mode) {
+    if (ringIdleState) ringIdleState.style.display = mode === "idle" ? "flex" : "none";
+    if (countDisplay) countDisplay.style.display = mode === "active" ? "" : "none";
+    if (counterLabel) counterLabel.style.display = mode === "active" ? "" : "none";
+  }
+
+  function fireConfetti() {
+    const canvas = document.getElementById("confetti-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    canvas.width = 200;
+    canvas.height = 200;
+    const particles = [];
+    const colors = ["#6366f1", "#a78bfa", "#34d399", "#f59e0b", "#ec4899", "#3b82f6"];
+    for (let i = 0; i < 40; i++) {
+      particles.push({
+        x: 100,
+        y: 100,
+        vx: (Math.random() - 0.5) * 8,
+        vy: (Math.random() - 0.5) * 8 - 2,
+        size: Math.random() * 4 + 2,
+        color: colors[Math.floor(Math.random() * colors.length)],
+        alpha: 1,
+        rotation: Math.random() * 360,
+        rotSpeed: (Math.random() - 0.5) * 10,
+      });
+    }
+    let frame = 0;
+    function draw() {
+      ctx.clearRect(0, 0, 200, 200);
+      for (const p of particles) {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += 0.15;
+        p.alpha -= 0.015;
+        p.rotation += p.rotSpeed;
+        if (p.alpha <= 0) continue;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate((p.rotation * Math.PI) / 180);
+        ctx.globalAlpha = Math.max(0, p.alpha);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+        ctx.restore();
+      }
+      frame++;
+      if (frame < 60) requestAnimationFrame(draw);
+      else ctx.clearRect(0, 0, 200, 200);
+    }
+    requestAnimationFrame(draw);
+  }
+
+  function updateUI(status, data) {
+    if (status === "running") statusText.innerText = i18n[currentLang]["statusRunning"];
+    else if (status === "paused") statusText.innerText = i18n[currentLang]["statusPaused"];
+    else if (status === "finished") statusText.innerText = i18n[currentLang]["statusFinished"];
+    else if (status === "error") statusText.innerText = i18n[currentLang]["toastError"] || "Error";
+    else statusText.innerText = i18n[currentLang]["statusIdle"];
+
+    statusText.className = `status-value status-${status}`;
+
+    if (pulseDot) {
+      pulseDot.classList.toggle("active", status === "running");
+      pulseDot.style.background = status === "paused" ? "var(--warning)" : "var(--accent-2)";
+    }
+
+    const count = parseInt(countDisplay.innerText) || 0;
+    if ((status === "idle" || status === "error") && count === 0) {
+      setRingMode("idle");
+    } else {
+      setRingMode("active");
+    }
+
+    if (status === "running") {
+      initialBtns.classList.add("hidden");
+      ongoingBtns.classList.remove("hidden");
+      pauseBtn.classList.remove("hidden");
+      resumeBtn.classList.add("hidden");
+
+      progressContainer.classList.add("active");
+      activityLog.classList.add("active");
+      statusCard.classList.add("running");
+      if (metricsRow) metricsRow.classList.remove("hidden");
+      PopupMetrics.startEtaTimer();
+      if (
+        Object.values(i18n).some(
+          (dict) =>
+            activityLog.innerText === dict.activityReady ||
+            activityLog.innerText === dict.activityDownload ||
+            activityLog.innerText.includes(dict.activityStopped?.split(":")[0] || "Stopped early")
+        )
+      ) {
+        activityLog.innerText = i18n[currentLang]["activityExtracting"];
+      }
+    } else if (status === "paused") {
+      initialBtns.classList.add("hidden");
+      ongoingBtns.classList.remove("hidden");
+      pauseBtn.classList.add("hidden");
+      resumeBtn.classList.remove("hidden");
+
+      progressContainer.classList.add("active");
+      activityLog.classList.add("active");
+      PopupMetrics.stopEtaTimer();
+    } else if (status === "idle" || status === "finished" || status === "error") {
+      initialBtns.classList.remove("hidden");
+      ongoingBtns.classList.add("hidden");
+      statusCard.classList.remove("running");
+      PopupMetrics.stopEtaTimer();
+
+      if (status === "finished") {
+        progressContainer.classList.add("active");
+        activityLog.classList.add("active");
+        if (metricsRow) metricsRow.classList.remove("hidden");
+
+        activityLog.innerText =
+          data && (data.early || data.empty)
+            ? i18n[currentLang]["activityStopped"]
+            : i18n[currentLang]["activityDownload"];
+        updateProgress();
+      } else if (status === "error") {
+        progressContainer.classList.remove("active");
+        activityLog.classList.add("active");
+        if (metricsRow) metricsRow.classList.add("hidden");
+        activityLog.innerText =
+          typeof data === "string" && data ? data : i18n[currentLang]["toastError"] || "Extraction failed";
+      } else {
+        progressContainer.classList.remove("active");
+        activityLog.classList.remove("active");
+        if (metricsRow) metricsRow.classList.add("hidden");
+        if (progressRing) progressRing.style.strokeDashoffset = 364.42;
+        activityLog.innerText = i18n[currentLang]["activityReady"];
+        PopupMetrics.resetDisplay();
+      }
+    }
+
+    if (downloadExcelBtn) downloadExcelBtn.disabled = count === 0;
+    if (copyEmailsBtn) copyEmailsBtn.disabled = count === 0;
+  }
+
+  function getSettings() {
+    return {
+      notifyCaptcha: notifyCaptchaCheckbox.checked,
+      notifyFinish: notifyFinishCheckbox.checked,
+      autoExport: autoExportCheckbox ? autoExportCheckbox.checked : false,
+      deepEmailLookup: deepEmailLookupCheckbox ? deepEmailLookupCheckbox.checked : false,
+    };
+  }
+
+  async function sendMessageToTab(message, callback, retryCount = 0) {
+    const [currTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+    if (!currTab || !currTab.id || !isUrlValid(currTab.url)) {
+      console.warn("Cannot send message: No active compatible tab found.");
+      if (callback) callback(null);
+      return;
+    }
+
+    if (currTab.status === "loading" && retryCount < 3) {
+      console.log("Tab is loading, retrying in 1s...");
+      if (retryCount === 0 && activityLog) {
+        activityLog.innerText = "Connecting to page...";
+        activityLog.classList.add("active");
+      }
+      setTimeout(() => sendMessageToTab(message, callback, retryCount + 1), 1000);
+      return;
+    }
+
+    chrome.tabs.sendMessage(currTab.id, message, async (response) => {
+      if (chrome.runtime.lastError) {
+        const errorMsg = chrome.runtime.lastError.message;
+        console.warn("Message error:", errorMsg);
+
+        if (
+          retryCount < 3 &&
+          (errorMsg.includes("Could not establish connection") ||
+            errorMsg.includes("Receiving end does not exist"))
+        ) {
+          console.log("Content script missing. Attempting manual injection...");
+          if (activityLog) {
+            activityLog.innerText = "Initializing content script...";
+            activityLog.classList.add("active");
+          }
+          try {
+            let scriptToInject = "dist/arbeitsagentur_script.js";
+            if (
+              currTab.url &&
+              ((currTab.url.includes("google.") && currTab.url.includes("map")) ||
+                currTab.url.includes("dasoertliche.de"))
+            ) {
+              scriptToInject = "dist/gmaps_script.js";
+            } else if (currTab.url && currTab.url.includes("ausbildung.de")) {
+              scriptToInject = "dist/ausbildung_script.js";
+            } else if (currTab.url && currTab.url.includes("aubi-plus.de")) {
+              scriptToInject = "dist/aubiplus_script.js";
+            } else if (currTab.url && currTab.url.includes("azubi.de")) {
+              scriptToInject = "dist/azubi_script.js";
+            }
+
+            await chrome.scripting.executeScript({
+              target: { tabId: currTab.id },
+              files: [scriptToInject],
+            });
+            setTimeout(() => sendMessageToTab(message, callback, retryCount + 1), 500);
+          } catch (injectError) {
+            console.error("Injection failed:", injectError);
+            if (callback) callback(null);
+          }
+        } else if (callback) {
+          callback(null);
+        }
+        return;
+      }
+      if (callback) callback(response);
+    });
+  }
+
+  function syncSettings() {
+    sendMessageToTab({ settings: getSettings() });
+  }
+
+  function saveSettings() {
+    chrome.storage.local.set(getSettings());
+    syncSettings();
+  }
+
+  function handleLimitUpdate() {
+    const rawVal = parseInt(limitInput.value);
+    const newLimit = isNaN(rawVal) || rawVal < 1 ? 50 : rawVal;
+
+    chrome.storage.local.set({ targetLimit: newLimit });
+    updateProgress();
+
+    chrome.storage.local.get(["portalLimits"], (res) => {
+      const limits = res.portalLimits || {};
+      const key = activePortalLabel ? activePortalLabel.toLowerCase().replace(/[^a-z]/g, "") : "googlemaps";
+      limits[key] = newLimit;
+      chrome.storage.local.set({ portalLimits: limits });
+    });
+
+    sendMessageToTab({ action: "updateLimit", limit: newLimit }, () => {});
+  }
+
+  function refreshCurrentTabOffers() {
+    if (!tab || !tab.id || !isUrlValid(tab.url)) return;
+    sendMessageToTab({ action: "getInitialInfo" }, (response) => {
+      if (!response) return;
+      if (response.total !== undefined && response.total !== null) {
+        totalDisplay.innerText = response.total;
+        updateProgress();
+      }
+      if (response.scrapedCount !== undefined) {
+        countDisplay.innerText = response.scrapedCount;
+        updateProgress();
+      }
+      if (response.isScraping) {
+        updateUI(response.isPaused ? "paused" : "running");
+      } else if (response.scrapedCount > 0) {
+        updateUI("finished");
+      } else {
+        updateUI("idle");
+      }
+
+      if ((response.total === undefined || response.total === null) && !response.isScraping) {
+        sendMessageToTab({ action: "countResults" }, (countResponse) => {
+          if (countResponse && countResponse.total !== undefined) {
+            totalDisplay.innerText = countResponse.total;
+            limitInput.value = clampLimitWithTotal(limitInput.value, countResponse.total);
+            updateProgress();
+          }
+        });
+      }
+    });
+  }
+
+  async function loadState() {
+    const result = await new Promise((resolve) => {
+      chrome.storage.local.get(POPUP_STORAGE_KEYS, resolve);
+    });
+
+    const skeleton = document.getElementById("status-skeleton");
+    if (skeleton) {
+      skeleton.style.transition = "opacity 0.2s ease";
+      skeleton.style.opacity = "0";
+      setTimeout(() => skeleton.remove(), 200);
+    }
+
+    notifyCaptchaCheckbox.checked = result.notifyCaptcha === true;
+    notifyFinishCheckbox.checked = result.notifyFinish !== false;
+    if (autoExportCheckbox) {
+      autoExportCheckbox.checked = result.autoExport === true;
+    }
+
+    if (deepEmailLookupCheckbox) {
+      if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.contains) {
+        const hasPerm = await new Promise((resolve) => {
+          chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] }, resolve);
+        });
+        deepEmailLookupCheckbox.checked = resolveDeepEmailSetting(result.deepEmailLookup, hasPerm);
+        if (!hasPerm && result.deepEmailLookup) {
+          chrome.storage.local.set({ deepEmailLookup: false });
+        }
+      } else {
+        deepEmailLookupCheckbox.checked = result.deepEmailLookup === true;
+      }
+    }
+
+    if (result.scrapedData) {
+      const restoredCount = resolveRestoredCount(result.lastDisplayCount, result.scrapedData);
+      countDisplay.innerText = restoredCount;
+      downloadExcelBtn.disabled = result.scrapedData.length === 0;
+      if (copyEmailsBtn) copyEmailsBtn.disabled = result.scrapedData.length === 0;
+      updateProgress();
+    }
+
+    const portalKey = activePortalLabel ? activePortalLabel.toLowerCase().replace(/[^a-z]/g, "") : "";
+    if (result.targetLimit && !(portalKey && uiPrefs.portalLimits && uiPrefs.portalLimits[portalKey])) {
+      limitInput.value = result.targetLimit;
+      updateProgress();
+    }
+
+    const startup = resolveStartupState(result, tab, activePortalLabel);
+
+    if (startup.mode === "check_other_tab") {
+      chrome.tabs.get(startup.otherTabId, (otherTab) => {
+        if (chrome.runtime.lastError || !otherTab) {
+          chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null });
+          updateUI(result.scrapedData && result.scrapedData.length > 0 ? "finished" : "idle");
+          refreshCurrentTabOffers();
+        } else {
+          showConflictBanner({
+            otherTabId: startup.otherTabId,
+            portalName: startup.activePortal,
+            strings: i18n[currentLang],
+            updateUI,
+            toastContainer,
+          });
+          updateUI("idle");
+        }
+      });
+    } else if (startup.mode === "query_active_tab") {
+      sendMessageToTab({ action: "getInitialInfo" }, (response) => {
+        if (response && (response.isScraping || response.isPaused)) {
+          if (response.total !== undefined && response.total !== null) {
+            totalDisplay.innerText = response.total;
+          }
+          if (response.scrapedCount !== undefined) {
+            countDisplay.innerText = response.scrapedCount;
+            updateProgress();
+          }
+          updateUI(response.isPaused ? "paused" : "running");
+        } else {
+          showResumeBanner({
+            leadCount: result.scrapedData ? result.scrapedData.length : 0,
+            strings: i18n[currentLang],
+            activePortalLabel,
+          });
+          updateUI("idle");
+        }
+      });
+    } else if (startup.mode === "conflict") {
+      showConflictBanner({
+        otherTabId: startup.otherTabId,
+        portalName: startup.activePortal,
+        strings: i18n[currentLang],
+        updateUI,
+        toastContainer,
+      });
+      updateUI("idle");
+    } else if (startup.mode === "finished") {
+      updateUI("finished");
+      PopupMetrics.restoreFinished(metricsRow, result);
+      refreshCurrentTabOffers();
+    } else {
+      updateUI("idle");
+      refreshCurrentTabOffers();
+    }
+
+    syncSettings();
+  }
+
+  function ensureXlsxLoaded() {
+    if (typeof XLSX !== "undefined") return Promise.resolve();
+    if (xlsxLoadPromise) return xlsxLoadPromise;
+    xlsxLoadPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "xlsx.mini.min.js";
+      s.onload = () => resolve();
+      s.onerror = (err) => {
+        xlsxLoadPromise = null;
+        reject(err);
+      };
+      document.head.appendChild(s);
+    });
+    return xlsxLoadPromise;
+  }
+
+  function triggerExport(isAuto = false) {
+    const doExport = async (data) => {
+      if (data && data.length > 0) {
+        try {
+          await ensureXlsxLoaded();
+          downloadExcel(data);
+          const toastKey = isAuto ? "toastAutoExported" : "toastExported";
+          showToast(toastContainer, i18n[currentLang][toastKey], "success");
+        } catch (err) {
+          console.error("Failed to load Excel exporter:", err);
+          showToast(toastContainer, i18n[currentLang]["toastError"], "error");
+        }
+      }
+    };
+    sendMessageToTab({ action: "getData" }, (response) => {
+      if (response && response.data && response.data.length > 0) {
+        doExport(response.data);
+      } else {
+        chrome.storage.local.get(["scrapedData"], (res) => {
+          if (res.scrapedData && res.scrapedData.length > 0) {
+            doExport(res.scrapedData);
+          }
+        });
+      }
+    });
+  }
+
+  // Initialize telemetry and preview controllers
+  PopupMetrics.init({
+    elapsedTime: document.getElementById("elapsed-time"),
+    scrapeSpeed: document.getElementById("scrape-speed"),
+    etaTime: document.getElementById("eta-time"),
+    limitInput,
+    getI18nString: (key) => i18n[currentLang][key],
+  });
+
+  const { updatePreviewFromStorage } = createPreviewController({
+    previewSection: document.getElementById("preview-section"),
+    previewCount: document.getElementById("preview-count"),
+    previewTbody: document.getElementById("preview-tbody"),
+    previewEmpty: document.getElementById("preview-empty"),
+    previewTableWrap: document.getElementById("preview-table-wrap"),
+    previewFooterNote: document.getElementById("preview-footer-note"),
+    sendMessageToTab,
+    getStrings: () => i18n[currentLang],
+  });
+
+  // Wire all DOM & runtime event listeners synchronously before async init
+  tabJobs.addEventListener("click", () => switchTab(tabJobs));
+  tabGmaps.addEventListener("click", () => switchTab(tabGmaps));
+  if (tabHistory) {
+    tabHistory.addEventListener("click", () => switchTab(tabHistory));
+  }
+
+  if (tabNav) {
+    tabNav.addEventListener("keydown", (e) => {
+      const currentIdx = allTabs.indexOf(document.activeElement);
+      if (currentIdx === -1) return;
+      let nextIdx = -1;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") {
+        nextIdx = (currentIdx + 1) % allTabs.length;
+      } else if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        nextIdx = (currentIdx - 1 + allTabs.length) % allTabs.length;
+      } else if (e.key === "Home") {
+        nextIdx = 0;
+      } else if (e.key === "End") {
+        nextIdx = allTabs.length - 1;
+      }
+      if (nextIdx !== -1) {
+        e.preventDefault();
+        switchTab(allTabs[nextIdx]);
+        allTabs[nextIdx].focus();
+      }
+    });
+  }
+
+  if (headerLangSelect) {
+    headerLangSelect.addEventListener("change", (e) => applyLanguage(e.target.value));
+  }
+  if (settingsLangDropdown) {
+    settingsLangDropdown.addEventListener("change", (e) => applyLanguage(e.target.value));
+  }
+
+  themeToggleBtn.addEventListener("click", () => {
+    let effectiveTheme = currentTheme;
+    if (currentTheme === "system") {
+      effectiveTheme = document.body.hasAttribute("data-theme") ? "dark" : "light";
+    }
+    applyTheme(effectiveTheme === "light" ? "dark" : "light");
+  });
+
+  if (settingsThemeDropdown) {
+    settingsThemeDropdown.addEventListener("change", (e) => applyTheme(e.target.value));
+  }
+
+  notifyCaptchaCheckbox.addEventListener("change", saveSettings);
+  notifyFinishCheckbox.addEventListener("change", saveSettings);
+  if (autoExportCheckbox) {
+    autoExportCheckbox.addEventListener("change", saveSettings);
+  }
+  if (deepEmailLookupCheckbox) {
+    deepEmailLookupCheckbox.addEventListener("change", () => {
+      if (deepEmailLookupCheckbox.checked) {
+        if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.request) {
+          chrome.permissions.request({ origins: ["http://*/*", "https://*/*"] }, (granted) => {
+            if (granted) {
+              chrome.storage.local.set({ deepEmailLookup: true });
+              syncSettings();
+              showToast(
+                toastContainer,
+                i18n[currentLang]?.deepEmailPermissionGranted || "Website permissions granted",
+                "success"
+              );
+            } else {
+              deepEmailLookupCheckbox.checked = false;
+              chrome.storage.local.set({ deepEmailLookup: false });
+              syncSettings();
+              showToast(
+                toastContainer,
+                i18n[currentLang]?.deepEmailPermissionDenied || "Permissions required for deep lookup",
+                "warning"
+              );
+            }
+          });
+        } else {
+          saveSettings();
+        }
+      } else {
+        saveSettings();
+      }
+    });
+  }
+
+  limitInput.addEventListener("input", handleLimitUpdate);
+  limitInput.addEventListener("change", handleLimitUpdate);
+
+  if (maxBtn) {
+    maxBtn.addEventListener("click", () => {
+      const totalText = (totalDisplay.innerText || "").replace(/[^0-9]/g, "");
+      const total = parseInt(totalText);
+      if (total && total > 0) {
+        limitInput.value = total;
+        limitInput.dispatchEvent(new Event("change"));
+        maxBtn.style.background = "rgba(99, 102, 241, 0.4)";
+        setTimeout(() => {
+          maxBtn.style.background = "";
+        }, 300);
+      }
+    });
+  }
+
+  startBtn.addEventListener("click", async () => {
+    const limit = parseInt(limitInput.value) || 50;
+    chrome.storage.local.set({ targetLimit: limit });
+
+    const [currTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+
+    if (!currTab || !currTab.id || !isUrlValid(currTab.url)) {
+      showToast(toastContainer, i18n[currentLang]["openPortalFirst"], "warning");
+      if (activityLog) {
+        activityLog.innerText = i18n[currentLang]["openPortalFirst"];
+      }
+      const portalGrid = document.querySelector(".portals-grid");
+      if (portalGrid) {
+        portalGrid.style.transition = "transform 0.15s ease";
+        portalGrid.style.transform = "scale(1.02)";
+        setTimeout(() => {
+          portalGrid.style.transform = "";
+        }, 300);
+      }
+      return;
+    }
+
+    const lockState = await new Promise((resolve) => {
+      chrome.storage.local.get(["isScraping", "activeTabId", "activePortal"], resolve);
+    });
+
+    if (lockState && lockState.isScraping && lockState.activeTabId && lockState.activeTabId !== currTab.id) {
+      let isOtherAlive = false;
+      try {
+        const other = await chrome.tabs.get(lockState.activeTabId);
+        if (other) isOtherAlive = true;
+      } catch {
+        isOtherAlive = false;
+      }
+
+      if (isOtherAlive) {
+        showConflictBanner({
+          otherTabId: lockState.activeTabId,
+          portalName: lockState.activePortal,
+          strings: i18n[currentLang],
+          updateUI,
+          toastContainer,
+        });
+        showToast(toastContainer, i18n[currentLang]["conflictBannerTitle"], "warning");
+        return;
+      } else {
+        await new Promise((resolve) => {
+          chrome.storage.local.set({ isScraping: false, isPaused: false, activeTabId: null }, resolve);
+        });
+      }
+    }
+
+    sendMessageToTab({ action: "start", limit, tabId: currTab.id, settings: getSettings() }, (response) => {
+      if (response && response.status === "started") {
+        updateUI("running");
+      } else if (!response) {
+        statusText.innerText = i18n[currentLang]["refreshPage"];
+        showToast(toastContainer, i18n[currentLang]["refreshPage"], "warning");
+      }
+    });
+  });
+
+  pauseBtn.addEventListener("click", () => {
+    sendMessageToTab({ action: "pause" }, (response) => {
+      if (response && response.status === "paused") {
+        updateUI("paused");
+      }
+    });
+  });
+
+  resumeBtn.addEventListener("click", () => {
+    sendMessageToTab({ action: "resume" }, (response) => {
+      if (response && response.status === "resumed") {
+        updateUI("running");
+      }
+    });
+  });
+
+  stopBtn.addEventListener("click", () => {
+    sendMessageToTab({ action: "stop" }, (response) => {
+      if (response && response.status === "stopped") {
+        updateUI("idle");
+      }
+    });
+  });
+
+  resetBtn.addEventListener("click", () => {
+    const modal = document.getElementById("confirmModal");
+    const confirmBtn = document.getElementById("modalConfirm");
+    const cancelBtn = document.getElementById("modalCancel");
+    const modalTitle = modal.querySelector("h3");
+    const modalDesc = modal.querySelector("p");
+
+    if (modalTitle) modalTitle.innerText = i18n[currentLang]["modalTitle"];
+    if (modalDesc) modalDesc.innerText = i18n[currentLang]["modalDesc"];
+
+    modal.classList.add("show");
+
+    confirmBtn.onclick = () => {
+      modal.classList.remove("show");
+      sendMessageToTab({ action: "reset" }, (response) => {
+        if (response && response.status === "reset") {
+          countDisplay.innerText = "0";
+          totalDisplay.innerText = "\u2014";
+          downloadExcelBtn.disabled = true;
+          if (copyEmailsBtn) copyEmailsBtn.disabled = true;
+          updateProgress();
+          updateUI("idle");
+          chrome.storage.local.set({ lastDisplayCount: 0 });
+          chrome.tabs.query({ active: true, currentWindow: true }).then(([currentActiveTab]) => {
+            chrome.runtime.sendMessage({ action: "badgeClear", tabId: currentActiveTab?.id });
+          });
+          showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
+          sendMessageToTab({ action: "countResults" }, (countResponse) => {
+            if (countResponse && countResponse.total !== undefined) {
+              totalDisplay.innerText = countResponse.total;
+              updateProgress();
+            }
+          });
+        } else if (!response) {
+          updateUI("error", "Error connecting to content script.");
+        }
+      });
+    };
+
+    cancelBtn.onclick = () => {
+      modal.classList.remove("show");
+    };
+  });
+
+  arbeitsagenturBtn.addEventListener("click", () => {
+    chrome.tabs.create({
+      url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=4&id=17907-44005832-32-S",
+    });
+  });
+
+  ausbildungBtn.addEventListener("click", () => {
+    chrome.tabs.create({ url: "https://www.ausbildung.de/" });
+  });
+
+  aubiplusBtn.addEventListener("click", () => {
+    chrome.tabs.create({ url: "https://www.aubi-plus.de/" });
+  });
+
+  if (azubiBtn) {
+    azubiBtn.addEventListener("click", () => {
+      chrome.tabs.create({ url: "https://www.azubi.de/ausbildungsplatz" });
+    });
+  }
+
+  PopupGmaps.init({
+    keywordInput: gmapsKeyword,
+    cityInput: gmapsCity,
+    keywordDropdown: document.getElementById("gmaps-keyword-dropdown"),
+    cityDropdown: document.getElementById("gmaps-city-dropdown"),
+    searchBtn: gmapsSearchBtn,
+    toastContainer,
+    getI18nString: (key) => i18n[currentLang][key],
+    onSearchComplete: () => tabJobs.click(),
+  });
+
+  downloadExcelBtn.addEventListener("click", () => triggerExport(false));
+
+  if (copyEmailsBtn) {
+    copyEmailsBtn.addEventListener("click", () => {
+      const doCopy = async (data) => {
+        if (!data || data.length === 0) {
+          showToast(toastContainer, i18n[currentLang]["toastNoEmails"], "warning");
+          return;
+        }
+        const result = await copyEmailsToClipboard(data);
+        if (result.success && result.count > 0) {
+          const msg = (i18n[currentLang]["toastEmailsCopied"] || "Copied {count} emails to clipboard").replace(
+            "{count}",
+            result.count
+          );
+          showToast(toastContainer, msg, "success");
+
+          const copyIcon = copyEmailsBtn.querySelector(".copy-icon");
+          const checkIcon = copyEmailsBtn.querySelector(".check-icon");
+          copyEmailsBtn.classList.add("copied");
+          if (copyIcon) copyIcon.classList.add("hidden");
+          if (checkIcon) checkIcon.classList.remove("hidden");
+
+          setTimeout(() => {
+            copyEmailsBtn.classList.remove("copied");
+            if (copyIcon) copyIcon.classList.remove("hidden");
+            if (checkIcon) checkIcon.classList.add("hidden");
+          }, 2000);
+        } else {
+          showToast(toastContainer, i18n[currentLang]["toastNoEmails"], "warning");
+        }
+      };
+
+      sendMessageToTab({ action: "getData" }, (response) => {
+        if (response && response.data && response.data.length > 0) {
+          doCopy(response.data);
+        } else {
+          chrome.storage.local.get(["scrapedData"], (res) => {
+            if (res.scrapedData && res.scrapedData.length > 0) {
+              doCopy(res.scrapedData);
+            } else {
+              showToast(toastContainer, i18n[currentLang]["toastNoEmails"], "warning");
+            }
+          });
+        }
+      });
+    });
+  }
+
+  if (clearHistoryBtn) {
+    clearHistoryBtn.addEventListener("click", () => {
+      const modal = document.getElementById("confirmModal");
+      const confirmBtn = document.getElementById("modalConfirm");
+      const cancelBtn = document.getElementById("modalCancel");
+      const modalTitle = modal.querySelector("h3");
+      const modalDesc = modal.querySelector("p");
+
+      if (modalTitle) modalTitle.innerText = i18n[currentLang]["clearHistoryTitle"];
+      if (modalDesc) modalDesc.innerText = i18n[currentLang]["clearHistoryDesc"];
+
+      modal.classList.add("show");
+
+      confirmBtn.onclick = () => {
+        modal.classList.remove("show");
+        chrome.storage.local.set(
+          {
+            scrapingHistory: [],
+            lifetimeStats: { totalLeads: 0, totalChecked: 0, sessionsCount: 0, portalStats: {} },
+          },
+          () => {
+            PopupHistory.render(historyList, historyEmpty, currentLang);
+            showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
+          }
+        );
+      };
+
+      cancelBtn.onclick = () => {
+        modal.classList.remove("show");
+      };
+    });
+  }
+
+  chrome.runtime.onMessage.addListener((request) => {
+    if (request.tabId && tab && tab.id && request.tabId !== tab.id) {
+      return;
+    }
+    if (request.action === "progress") {
+      if (request.status === "waiting_captcha") {
+        updateUI("paused");
+        statusText.innerText = i18n[currentLang]["waitingCaptcha"];
+        activityLog.innerText = i18n[currentLang]["activityCaptcha"];
+        showToast(toastContainer, i18n[currentLang]["toastCaptcha"], "warning");
+      } else if (request.status === "throttling") {
+        activityLog.classList.add("active", "throttling");
+        activityLog.innerText = `⏳ ${i18n[currentLang]["throttling"]}`;
+      } else {
+        const displayCount = request.portalCount !== undefined ? request.portalCount : request.count;
+        animateCount(countDisplay, displayCount);
+        PopupMetrics.updateMetrics(displayCount || 0);
+        activityLog.classList.remove("throttling");
+        if (request.currentTitle) {
+          activityLog.innerText = _decodeEntities(request.currentTitle);
+        }
+        setTimeout(updateProgress, 420);
+        downloadExcelBtn.disabled = false;
+        if (copyEmailsBtn) copyEmailsBtn.disabled = false;
+        updatePreviewFromStorage();
+      }
+    } else if (request.action === "finished") {
+      const displayCount = request.portalCount !== undefined ? request.portalCount : request.count;
+      animateCount(countDisplay, displayCount);
+      activityLog.classList.remove("throttling");
+      if (!(request.early || request.empty)) {
+        fireConfetti();
+      }
+      setTimeout(() => {
+        updateUI("finished", request);
+      }, 420);
+      downloadExcelBtn.disabled = false;
+      if (copyEmailsBtn) copyEmailsBtn.disabled = false;
+      const count = displayCount || 0;
+      chrome.storage.local.set({ lastDisplayCount: count });
+      PopupMetrics.saveFinalMetrics(count);
+      showToast(toastContainer, `${i18n[currentLang]["toastFinished"]} — ${count} leads`, "success");
+      if (historyView && historyView.classList.contains("active-view")) {
+        PopupHistory.render(historyList, historyEmpty, currentLang);
+      }
+      updatePreviewFromStorage(true);
+
+      if (autoExportCheckbox && autoExportCheckbox.checked && count > 0) {
+        if (request.autoExported) {
+          showToast(toastContainer, i18n[currentLang]["toastAutoExported"], "success");
+        } else {
+          triggerExport(true);
+        }
+      }
+    } else if (request.action === "stopped") {
+      updateUI("idle");
+    } else if (request.action === "error") {
+      updateUI("error", request.message || "Scraping stopped unexpectedly.");
+      showToast(toastContainer, i18n[currentLang]["toastError"], "error");
+    }
+  });
+
+  // Async startup
+  [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  activePortalLabel = detectActivePortal(tab ? tab.url : "");
+
+  uiPrefs = await new Promise((resolve) => {
+    chrome.storage.local.get(["uiLang", "uiTheme", "portalLimits"], resolve);
+  });
+  const initialLang = uiPrefs.uiLang || getDefaultBrowserLanguage();
+  applyLanguage(initialLang);
+  applyTheme(uiPrefs.uiTheme || "system");
+
+  if (activePortalLabel && uiPrefs.portalLimits) {
+    const key = activePortalLabel.toLowerCase().replace(/[^a-z]/g, "");
+    if (uiPrefs.portalLimits[key]) {
+      limitInput.value = uiPrefs.portalLimits[key];
+      updateProgress();
+    }
+  }
+
+  await loadState();
+  updatePreviewFromStorage(true);
+  PopupOnboarding.checkAndShow();
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", () => {
+    bindPopup();
+  });
+}
+
