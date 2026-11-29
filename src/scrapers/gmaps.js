@@ -1,5 +1,5 @@
 import { BaseScraper } from "../core/base_scraper.js";
-import { decodeHtmlEntities, parseHtml, resolveHref, sleep } from "../core/dom.js";
+import { decodeHtmlEntities, parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
 import { extractEmailFromHtml } from "../core/email.js";
 import { safeSendMessage } from "../core/messaging.js";
 import { StorageHelper } from "../core/storage.js";
@@ -13,10 +13,19 @@ export class GMapsScraper extends BaseScraper {
 
     this.currentPageUrl = null;
     this.currentHitStartIndex = 0;
+    this.currentKeyword = "";
     this.BATCH_SIZE = 4;
+    this._seenGmapsDomKeys = new Set();
   }
 
   extractKwAndCity() {
+    if (this._startOpts && this._startOpts.queueKeyword && this._startOpts.queueCity) {
+      return {
+        keyword: this._startOpts.queueKeyword.trim(),
+        city: this._startOpts.queueCity.trim(),
+      };
+    }
+
     let searchStr = "";
     let pathname = "";
     try {
@@ -75,6 +84,8 @@ export class GMapsScraper extends BaseScraper {
       if (!keyword && stored.lastGmapsKw) keyword = stored.lastGmapsKw;
       if (!city && stored.lastGmapsCity) city = stored.lastGmapsCity;
     }
+
+    this.currentKeyword = keyword || "";
 
     if (!keyword || !city) return "?";
 
@@ -175,6 +186,13 @@ export class GMapsScraper extends BaseScraper {
   async onSessionRecovered(session) {
     this.currentPageUrl = session.currentPageUrl || null;
     this.currentHitStartIndex = session.currentHitStartIndex || 0;
+    if (session.queueKeyword && session.queueCity) {
+      this._startOpts = {
+        ...(this._startOpts || {}),
+        queueKeyword: session.queueKeyword,
+        queueCity: session.queueCity,
+      };
+    }
     await super.onSessionRecovered(session);
   }
 
@@ -183,6 +201,8 @@ export class GMapsScraper extends BaseScraper {
       {
         currentPageUrl: this.currentPageUrl,
         currentHitStartIndex: this.currentHitStartIndex,
+        queueKeyword: this._startOpts?.queueKeyword || "",
+        queueCity: this._startOpts?.queueCity || "",
         ...extra,
       },
       includeData
@@ -192,7 +212,228 @@ export class GMapsScraper extends BaseScraper {
   reset() {
     this.currentPageUrl = null;
     this.currentHitStartIndex = 0;
+    this._seenGmapsDomKeys.clear();
     return super.reset();
+  }
+
+  hasGoogleMapsDom(doc = typeof document !== "undefined" ? document : null) {
+    if (!doc || typeof doc.querySelector !== "function") return false;
+    return Boolean(
+      doc.querySelector('[role="feed"], a.hfpxzc, [role="article"], a[data-item-id="authority"], h1.DUwDvf')
+    );
+  }
+
+  extractActiveGoogleMapsPanel(doc = typeof document !== "undefined" ? document : null) {
+    if (!doc || typeof doc.querySelector !== "function") return null;
+
+    const nameEl =
+      doc.querySelector("h1.DUwDvf") ||
+      doc.querySelector("h1.fontHeadlineLarge") ||
+      doc.querySelector('[role="main"] h1');
+    const company = nameEl ? nameEl.textContent.trim() : "";
+
+    const webEl =
+      doc.querySelector('a[data-item-id="authority"]') ||
+      doc.querySelector('a[aria-label*="Website:"]') ||
+      doc.querySelector('a[aria-label*="Webseite:"]');
+    const website = webEl ? (webEl.getAttribute("href") || "").trim() : "";
+
+    const addrEl =
+      doc.querySelector('button[data-item-id="address"]') ||
+      doc.querySelector('[data-item-id^="address"]');
+    const rawAddress = addrEl
+      ? addrEl.getAttribute("aria-label") || addrEl.textContent || ""
+      : "";
+    const address = rawAddress.replace(/^(?:Adresse|Address)\s*:\s*/i, "").trim();
+
+    const phoneEl =
+      doc.querySelector('button[data-item-id^="phone:"]') ||
+      doc.querySelector('a[href^="tel:"]');
+    const rawPhone = phoneEl
+      ? phoneEl.getAttribute("href")?.startsWith("tel:")
+        ? phoneEl.getAttribute("href").replace(/^tel:/i, "")
+        : phoneEl.getAttribute("aria-label") || phoneEl.textContent || ""
+      : "";
+    const phone = rawPhone.replace(/^(?:Telefon|Phone)\s*:\s*/i, "").trim();
+
+    if (!company && !website) return null;
+    return {
+      company,
+      website,
+      address,
+      phone,
+      link: (typeof window !== "undefined" && window.location ? window.location.href : "") || website,
+    };
+  }
+
+  extractGoogleMapsCardData(cardEl) {
+    if (!cardEl) return null;
+    const container =
+      (typeof cardEl.closest === "function" && (cardEl.closest('[role="article"]') || cardEl.closest(".Nv2PK"))) ||
+      cardEl;
+
+    const anchor = cardEl.matches && cardEl.matches("a.hfpxzc")
+      ? cardEl
+      : container.querySelector && container.querySelector("a.hfpxzc");
+
+    const titleEl = container.querySelector && container.querySelector(".qBF1Pd, .fontHeadlineSmall, h2, h3");
+    const company =
+      (anchor && anchor.getAttribute("aria-label")) ||
+      (titleEl && titleEl.textContent) ||
+      "";
+    const cleanCompany = company.trim();
+    if (!cleanCompany) return null;
+
+    const rawPlaceHref = anchor ? anchor.getAttribute("href") || "" : "";
+    const placeLink = rawPlaceHref ? resolveHref(rawPlaceHref, "https://www.google.com") : "";
+
+    const inlineWebsiteEl =
+      container.querySelector &&
+      (container.querySelector('a[data-value="Website"], a[aria-label*="Website"], a[aria-label*="Webseite"]') ||
+        Array.from(container.querySelectorAll('a[href^="http"]')).find((a) => {
+          const h = (a.getAttribute("href") || "").toLowerCase();
+          return h && !h.includes("google.") && !h.includes("gstatic.");
+        }));
+    const website = inlineWebsiteEl ? (inlineWebsiteEl.getAttribute("href") || "").trim() : "";
+
+    const inlinePhoneEl = container.querySelector && container.querySelector('a[href^="tel:"], .UsdlK');
+    let phone = "";
+    if (inlinePhoneEl) {
+      const telHref = inlinePhoneEl.getAttribute && inlinePhoneEl.getAttribute("href");
+      phone = telHref && telHref.startsWith("tel:")
+        ? telHref.replace(/^tel:/i, "").trim()
+        : (inlinePhoneEl.textContent || "").trim();
+    }
+
+    const addressEl = container.querySelector && container.querySelector(".W4Efsd span, [data-item-id='address']");
+    const address = addressEl ? addressEl.textContent.trim() : "";
+
+    const inlineEmail = extractEmailFromHtml(container.innerHTML || "", "google.com");
+
+    return {
+      company: cleanCompany,
+      address,
+      phone,
+      website,
+      email: inlineEmail,
+      link: placeLink || website,
+      clickTarget: anchor || container,
+    };
+  }
+
+  async scrapeGoogleMapsDom() {
+    if (typeof document === "undefined" || !this.hasGoogleMapsDom(document)) return 0;
+
+    console.log("[GMaps DOM Fallback] Scanning Google Maps DOM for business leads...");
+    this.sendProgress("Scanning Google Maps DOM...");
+
+    let addedTotal = 0;
+    const seenCardRefs = new Set();
+
+    for (let scrollAttempt = 0; scrollAttempt < 2 && this.canContinue(); scrollAttempt++) {
+      if (!(await this.waitIfPaused())) return addedTotal;
+
+      const rawNodes = Array.from(
+        document.querySelectorAll('[role="feed"] [role="article"], [role="feed"] a.hfpxzc, a.hfpxzc')
+      );
+
+      const cards = [];
+      for (const node of rawNodes) {
+        const container =
+          (typeof node.closest === "function" && (node.closest('[role="article"]') || node.closest(".Nv2PK"))) ||
+          node;
+        if (seenCardRefs.has(container)) continue;
+        seenCardRefs.add(container);
+        cards.push(node);
+      }
+
+      if (cards.length > 0) {
+        this.markCandidatesSeen(cards.length, document);
+
+        for (const card of cards) {
+          if (!this.canContinue()) break;
+          if (!(await this.waitIfPaused())) return addedTotal;
+
+          const cardInfo = this.extractGoogleMapsCardData(card);
+          if (!cardInfo) continue;
+
+          const domKey = `${cardInfo.company.toLowerCase()}|${cardInfo.link}`;
+          if (this._seenGmapsDomKeys.has(domKey)) continue;
+          this._seenGmapsDomKeys.add(domKey);
+
+          this.processedHits++;
+          this.sendProgress(`Maps DOM: ${cardInfo.company}`);
+
+          let { website, address, phone, email, link } = cardInfo;
+
+          if (!website && !email && cardInfo.clickTarget && typeof cardInfo.clickTarget.click === "function") {
+            cardInfo.clickTarget.click();
+            await waitForElement(
+              () => {
+                const h = document.querySelector("h1.DUwDvf, [role='main'] h1");
+                const panelAuth = document.querySelector('a[data-item-id="authority"]');
+                return (h && h.textContent.trim().toLowerCase() === cardInfo.company.toLowerCase()) || panelAuth;
+              },
+              1500
+            );
+            const panelInfo = this.extractActiveGoogleMapsPanel(document);
+            if (panelInfo) {
+              website = website || panelInfo.website;
+              address = address || panelInfo.address;
+              phone = phone || panelInfo.phone;
+              link = link || panelInfo.link;
+            }
+          }
+
+          if (!email && website) {
+            email = await this.fallbackDeepEmailLookup(website, "Google Maps DOM");
+          }
+
+          if (email) {
+            const added = this.addLead(
+              {
+                company: cardInfo.company,
+                jobTitle: this.currentKeyword || "",
+                address,
+                phone,
+                email,
+                link: link || website,
+                website: website || "",
+              },
+              true
+            );
+            if (added) addedTotal++;
+          }
+
+          await sleep(120);
+        }
+      } else if (scrollAttempt === 0) {
+        const panelInfo = this.extractActiveGoogleMapsPanel(document);
+        if (panelInfo) {
+          this.markCandidatesSeen(1, document);
+          this.processedHits++;
+          let email = "";
+          if (panelInfo.website) {
+            email = await this.fallbackDeepEmailLookup(panelInfo.website, "Google Maps DOM");
+          }
+          if (email && this.addLead({ ...panelInfo, email }, true)) {
+            addedTotal++;
+          }
+        }
+        break;
+      }
+
+      if (!this.canContinue()) break;
+      const feed = document.querySelector('[role="feed"]');
+      if (feed && typeof feed.scrollTop === "number" && feed.scrollHeight > feed.scrollTop) {
+        feed.scrollTop = feed.scrollHeight;
+        await sleep(900);
+      } else {
+        break;
+      }
+    }
+
+    return addedTotal;
   }
 
   async processHit(hit) {
@@ -241,6 +482,7 @@ export class GMapsScraper extends BaseScraper {
           this.addLead(
             {
               company,
+              jobTitle: this.currentKeyword || "",
               address,
               phone,
               email,
@@ -257,6 +499,10 @@ export class GMapsScraper extends BaseScraper {
   }
 
   async scrape() {
+    if (this._startOpts && this._startOpts.queueKeyword && this._startOpts.queueCity) {
+      this.currentPageUrl = null;
+      this.currentHitStartIndex = 0;
+    }
     let { keyword, city } = this.extractKwAndCity();
 
     if (!keyword || !city) {
@@ -265,13 +511,23 @@ export class GMapsScraper extends BaseScraper {
       if (!city && stored.lastGmapsCity) city = stored.lastGmapsCity;
     }
 
+    this.currentKeyword = keyword || "";
+
+    let dasOertlicheFailed = false;
+    let dasOertlicheSawHits = false;
+
     if (!keyword || !city) {
-      safeSendMessage({
-        action: "error",
-        tabId: this.tabId,
-        message: "Could not detect keyword and city. Please search using the popup's Google Maps tab.",
-      });
-      this.stop();
+      const domFound = await this.scrapeGoogleMapsDom();
+      if (!this._sawAnyCandidate && domFound === 0) {
+        safeSendMessage({
+          action: "error",
+          tabId: this.tabId,
+          message: "Could not detect keyword and city. Please search using the popup's Google Maps tab.",
+        });
+        this.stop();
+        return;
+      }
+      await this.finish();
       return;
     }
 
@@ -294,6 +550,7 @@ export class GMapsScraper extends BaseScraper {
       });
       if (!response || !response.success) {
         console.error(`[DasÖrtliche] Failed to fetch list page:`, response ? response.error : "No response");
+        dasOertlicheFailed = true;
         break;
       }
 
@@ -309,37 +566,27 @@ export class GMapsScraper extends BaseScraper {
       }
 
       const hitsArray = Array.from(doc.querySelectorAll(".hit"));
-      let pausedMidPage = false;
-
-      for (let i = this.currentHitStartIndex; i < hitsArray.length; ) {
-        if (!this.canContinue()) break;
-
-        if (this.isPaused) {
-          this.currentHitStartIndex = i;
-          pausedMidPage = true;
-          await this.saveSession({}, false);
-          break;
-        }
-
-        const remaining = this.targetLimit - this.portalCount;
-        if (remaining <= 0) break;
-
-        const effectiveBatch = remaining <= this.BATCH_SIZE ? 1 : this.BATCH_SIZE;
-        const chunk = hitsArray.slice(i, i + Math.min(effectiveBatch, Math.max(remaining, 1)));
-        i += chunk.length || 1;
-
-        await Promise.allSettled(
-          chunk.map((hit) => {
-            if (!this.canContinue()) return Promise.resolve();
-            return this.processHit(hit);
-          })
-        );
-
-        await this.saveSession({}, false);
+      this.markCandidatesSeen(hitsArray.length, doc);
+      if (hitsArray.length > 0) {
+        dasOertlicheSawHits = true;
       }
 
+      const pendingHits = hitsArray.slice(this.currentHitStartIndex);
+      const batchResult = await this.processBatch(pendingHits, {
+        batchSize: this.BATCH_SIZE,
+        adaptiveRemaining: true,
+        onChunkStart: async (relativeIdx) => {
+          if (this.isPaused) {
+            this.currentHitStartIndex = this.currentHitStartIndex + relativeIdx;
+            await this.saveSession({}, false);
+          }
+        },
+        worker: async (hit) => {
+          await this.processHit(hit);
+        },
+      });
+      if (batchResult.pausedOut) return;
       if (!this.canContinue()) break;
-      if (pausedMidPage) continue;
 
       this.currentHitStartIndex = 0;
 
@@ -357,6 +604,13 @@ export class GMapsScraper extends BaseScraper {
       }
 
       await sleep(200);
+    }
+
+    if (
+      this.canContinue() &&
+      (dasOertlicheFailed || !dasOertlicheSawHits || this.hasGoogleMapsDom())
+    ) {
+      await this.scrapeGoogleMapsDom();
     }
 
     await this.finish();

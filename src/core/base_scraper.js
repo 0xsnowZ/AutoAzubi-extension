@@ -26,7 +26,12 @@ export class BaseScraper {
     this.targetLimit = 50;
     this.processedHits = 0;
     this.session = null;
+    this.sessionId = options.sessionId || null;
     this.tabId = options.tabId || null;
+    this._sawAnyCandidate = false;
+    this._lastPageDoc = null;
+    this._storageListenerAttached = false;
+    this._silentFinish = false;
 
     this.finishedSound =
       typeof Audio !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL
@@ -68,6 +73,7 @@ export class BaseScraper {
     if (result.deepEmailLookup !== undefined) this.settings.deepEmailLookup = result.deepEmailLookup === true;
 
     this.attachMessageListener();
+    this.attachStorageSyncListener();
 
     const session = result[this.sessionKey];
     if (session) {
@@ -82,6 +88,9 @@ export class BaseScraper {
     this.processedHits = session.processedHits || 0;
     this.isScraping = session.isScraping || false;
     this.isPaused = session.isPaused || false;
+    if (session.sessionId) {
+      this.sessionId = session.sessionId;
+    }
 
     if (this.isScraping && !this.isPaused) {
       console.log(`[${this.portalSource}] Auto-resuming session: ${this.portalCount}/${this.targetLimit} leads.`);
@@ -89,12 +98,19 @@ export class BaseScraper {
     }
   }
 
-  async start(limit = 50, reset = false, tabId = null) {
+  async start(limit = 50, reset = false, tabId = null, startOpts = {}) {
     if (tabId !== null && tabId !== undefined) {
       this.tabId = tabId;
     }
+    this._silentFinish = Boolean(startOpts.silentFinish);
+    this._startOpts = startOpts;
+    if (startOpts.queueSessionId) {
+      this.sessionId = startOpts.queueSessionId;
+    } else if (reset || !this.sessionId) {
+      this.sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    }
     if (this._isScrapingLoopActive) {
-      this.targetLimit = limit || 50;
+      this.targetLimit = startOpts.perRunLimit ? this.portalCount + (limit || 50) : limit || 50;
       this.isPaused = false;
       return;
     }
@@ -117,6 +133,8 @@ export class BaseScraper {
       this._seenEmails.clear();
       this.portalCount = 0;
       this.processedHits = 0;
+      this._sawAnyCandidate = false;
+      this._lastPageDoc = null;
       await this.clearSession();
       await StorageHelper.set("scrapedData", []);
     } else {
@@ -130,6 +148,10 @@ export class BaseScraper {
           .map((d) => String(d.email).trim().toLowerCase())
       );
       this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
+      this._sawAnyCandidate = this.portalCount > 0;
+      if (startOpts.perRunLimit) {
+        this.targetLimit = this.portalCount + (limit || 50);
+      }
     }
 
     this._isScrapingLoopActive = true;
@@ -186,6 +208,7 @@ export class BaseScraper {
     this._seenEmails.clear();
     this.portalCount = 0;
     this.processedHits = 0;
+    this.sessionId = null;
     const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
     if (notice) notice.remove();
     this.clearSession();
@@ -213,6 +236,7 @@ export class BaseScraper {
         processedHits: this.processedHits,
         isScraping: this.isScraping,
         isPaused: this.isPaused,
+        sessionId: this.sessionId,
         ...extra,
       },
     };
@@ -241,6 +265,8 @@ export class BaseScraper {
     this._seenEmails.add(normalized);
     const record = {
       ...lead,
+      jobTitle: lead.jobTitle || "",
+      sessionId: lead.sessionId || this.sessionId || null,
       source: this.portalSource,
       extractedAt: lead.extractedAt || new Date().toISOString(),
     };
@@ -274,6 +300,146 @@ export class BaseScraper {
     return url.toString();
   }
 
+  /**
+   * Record that at least one card/link candidate was matched on the given document.
+   */
+  markCandidatesSeen(count = 1, doc = null) {
+    if (doc && !this._lastPageDoc) {
+      this._lastPageDoc = doc;
+    } else if (doc && count > 0) {
+      this._lastPageDoc = doc;
+    }
+    if (count > 0) {
+      this._sawAnyCandidate = true;
+    }
+  }
+
+  /**
+   * Heuristic check to distinguish a genuine 0-result page from a broken portal selector.
+   */
+  hasExplicitZeroResults(doc) {
+    if (!doc) return false;
+    const trefferEl = doc.querySelector && doc.querySelector(".sttrefferanz");
+    if (trefferEl) {
+      const trefferTxt = (trefferEl.textContent || "").trim();
+      if (/^0(?:\s+treffer)?$/i.test(trefferTxt)) return true;
+    }
+    const text = (doc.body?.textContent || doc.textContent || "").replace(/\s+/g, " ").trim();
+    if (!text) return false;
+    return (
+      /\b0\s*(?:ergebnisse|treffer|anzeigen|angebote|ausbildungspl[äa]tze|stellen|results)\b/i.test(text) ||
+      /\bkeine\s+(?:passenden\s+)?(?:ergebnisse|treffer|angebote|stellen|ausbildungspl[äa]tze)\b/i.test(text) ||
+      /leider\s+(?:keine|wurden\s+keine)\s+(?:ergebnisse|treffer|angebote|stellen)/i.test(text)
+    );
+  }
+
+  /**
+   * Process items in bounded concurrent batches with pause/limit guards and jitter.
+   */
+  async processBatch(
+    items,
+    {
+      batchSize = 3,
+      adaptiveRemaining = false,
+      isSeen = null,
+      markSeen = null,
+      worker,
+      jitterRangeMs = null,
+      persistSession = true,
+      onChunkStart = null,
+    } = {}
+  ) {
+    const queue = Array.isArray(items)
+      ? isSeen
+        ? items.filter((item) => !isSeen(item))
+        : items
+      : [];
+    let processedCount = 0;
+
+    for (let i = 0; i < queue.length; ) {
+      if (!this.canContinue()) break;
+      if (onChunkStart) await onChunkStart(i, queue);
+      if (!(await this.waitIfPaused())) {
+        return { processedCount, pausedOut: true };
+      }
+
+      const remaining = Math.max(this.targetLimit - this.portalCount, 1);
+      const effectiveSize =
+        adaptiveRemaining && remaining <= batchSize ? 1 : Math.min(batchSize, remaining);
+      const chunk = queue.slice(i, i + effectiveSize);
+      if (chunk.length === 0) break;
+
+      i += chunk.length;
+      this.processedHits += chunk.length;
+      processedCount += chunk.length;
+
+      await Promise.allSettled(
+        chunk.map(async (item, offset) => {
+          if (!this.canContinue()) return null;
+          if (markSeen) markSeen(item);
+          return worker(item, offset);
+        })
+      );
+
+      if (persistSession) {
+        await this.saveSession({}, false);
+      }
+
+      if (i < queue.length && this.canContinue() && jitterRangeMs) {
+        const [minMs, maxMs] = Array.isArray(jitterRangeMs)
+          ? jitterRangeMs
+          : [jitterRangeMs, jitterRangeMs];
+        const delay = minMs + (maxMs > minMs ? Math.floor(Math.random() * (maxMs - minMs)) : 0);
+        if (delay > 0) await sleep(delay);
+      }
+    }
+
+    return { processedCount, pausedOut: false };
+  }
+
+  /**
+   * Keep scraper settings live-synchronized across tabs via chrome.storage.onChanged.
+   */
+  attachStorageSyncListener() {
+    if (
+      this._storageListenerAttached ||
+      typeof chrome === "undefined" ||
+      !chrome.storage ||
+      !chrome.storage.onChanged ||
+      typeof chrome.storage.onChanged.addListener !== "function"
+    ) {
+      return;
+    }
+
+    this._storageListenerAttached = true;
+    this._onStorageChanged = (changes, areaName) => {
+      if (areaName !== "local" || !changes) return;
+      if (changes.notifyCaptcha) {
+        this.settings.notifyCaptcha = changes.notifyCaptcha.newValue === true;
+      }
+      if (changes.notifyFinish) {
+        this.settings.notifyFinish = changes.notifyFinish.newValue !== false;
+      }
+      if (changes.autoExport) {
+        this.settings.autoExport = changes.autoExport.newValue === true;
+      }
+      if (changes.deepEmailLookup) {
+        this.settings.deepEmailLookup = changes.deepEmailLookup.newValue === true;
+      }
+      if (changes.scrapedData && Array.isArray(changes.scrapedData.newValue)) {
+        const nextList = changes.scrapedData.newValue;
+        if (!this._isScrapingLoopActive && nextList.length !== this.scrapedData.length) {
+          this.scrapedData = nextList;
+          this._seenEmails = new Set(
+            nextList.filter((d) => d && d.email).map((d) => String(d.email).trim().toLowerCase())
+          );
+          this.portalCount = nextList.filter((d) => d && d.source === this.portalSource).length;
+        }
+      }
+    };
+    chrome.storage.onChanged.addListener(this._onStorageChanged);
+  }
+
   async fallbackDeepEmailLookup(website, contextName = "") {
     if (!this.settings.deepEmailLookup || !website) return "";
     const prefix = contextName || this.portalSource;
@@ -301,7 +467,34 @@ export class BaseScraper {
   }
 
   async finish(extra = {}) {
-    if (this.settings.notifyFinish) {
+    const { doc: extraDoc, silent, ...restExtra } = extra;
+    const isSilent = silent !== undefined ? Boolean(silent) : this._silentFinish;
+    this._silentFinish = false;
+    const docForDrift = extraDoc || this._lastPageDoc || (typeof document !== "undefined" ? document : null);
+    const hasDocStructure = Boolean(
+      docForDrift &&
+        ((docForDrift.body?.textContent || "").trim().length > 80 ||
+          (typeof docForDrift.querySelectorAll === "function" &&
+            docForDrift.querySelectorAll("a, article, li, section, h1, h2").length >= 3))
+    );
+    const selectorDrift =
+      restExtra.selectorDrift !== undefined
+        ? Boolean(restExtra.selectorDrift)
+        : Boolean(
+            !this._sawAnyCandidate &&
+              this.portalCount === 0 &&
+              this.processedHits === 0 &&
+              hasDocStructure &&
+              !this.hasExplicitZeroResults(docForDrift)
+          );
+
+    if (selectorDrift) {
+      console.warn(
+        `[${this.portalSource}] Selector drift detected: page has content but 0 listing selectors matched.`
+      );
+    }
+
+    if (!isSilent && this.settings.notifyFinish) {
       playAudioSafely(this.finishedSound);
     }
     this.isScraping = false;
@@ -325,16 +518,31 @@ export class BaseScraper {
       activePortal: this.portalSource,
     });
 
-    const totalChecked = extra.totalChecked ?? (this.processedHits || this.portalCount);
+    const totalChecked = restExtra.totalChecked ?? (this.processedHits || this.portalCount);
 
-    await BaseScraper.recordSessionHistory({
-      count: this.portalCount,
-      portal: this.portalSource,
-      totalChecked,
-      durationMs,
-    });
+    if (!isSilent) {
+      const sessionLeads = this.scrapedData.filter(
+        (d) => d && (this.sessionId ? d.sessionId === this.sessionId : d.source === this.portalSource)
+      );
+      const snapshotLeads =
+        sessionLeads.length > 0
+          ? sessionLeads
+          : this.scrapedData.filter((d) => d && d.source === this.portalSource);
+      const historyCount = this._startOpts?.queueSessionId ? snapshotLeads.length : this.portalCount;
 
-    const autoExported = await Promise.resolve(triggerAutoExport(this.scrapedData, this.settings));
+      await BaseScraper.recordSessionHistory({
+        id: this.sessionId || undefined,
+        count: historyCount,
+        portal: this.portalSource,
+        totalChecked,
+        durationMs,
+        leads: snapshotLeads,
+      });
+    }
+
+    const autoExported = isSilent
+      ? false
+      : await Promise.resolve(triggerAutoExport(this.scrapedData, this.settings));
     safeSendMessage({
       action: "finished",
       tabId: this.tabId,
@@ -343,13 +551,14 @@ export class BaseScraper {
       portalCount: this.portalCount,
       totalChecked,
       autoExported: Boolean(autoExported),
-      ...extra,
+      selectorDrift,
+      ...restExtra,
     });
   }
 
-  static async recordSessionHistory({ count, portal = "Unknown", totalChecked, durationMs = 0 }) {
+  static async recordSessionHistory({ id, count, portal = "Unknown", totalChecked, durationMs = 0, leads = null }) {
     const evaluated = typeof totalChecked === "number" && totalChecked >= count ? totalChecked : count;
-    const result = await StorageHelper.get(["scrapingHistory", "lifetimeStats"]);
+    const result = await StorageHelper.get(["scrapingHistory", "lifetimeStats", "sessionDatasets"]);
     const history = result.scrapingHistory || [];
     let stats = result.lifetimeStats;
 
@@ -357,13 +566,13 @@ export class BaseScraper {
       stats = { totalLeads: 0, totalChecked: 0, sessionsCount: 0, portalStats: {} };
       history.forEach((s) => {
         const p = s.portal || "Unknown";
-        const leads = s.leadsFound || 0;
-        const checked = s.totalChecked || leads;
-        stats.totalLeads += leads;
+        const leadsCount = s.leadsFound || 0;
+        const checked = s.totalChecked || leadsCount;
+        stats.totalLeads += leadsCount;
         stats.totalChecked += checked;
         stats.sessionsCount += 1;
         if (!stats.portalStats[p]) stats.portalStats[p] = { leads: 0, checked: 0 };
-        stats.portalStats[p].leads += leads;
+        stats.portalStats[p].leads += leadsCount;
         stats.portalStats[p].checked += checked;
       });
     }
@@ -377,8 +586,9 @@ export class BaseScraper {
     stats.portalStats[portal].leads += count;
     stats.portalStats[portal].checked += evaluated;
 
+    const sessionId = id || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     history.unshift({
-      id: Date.now().toString(36),
+      id: sessionId,
       portal,
       date: new Date().toISOString(),
       leadsFound: count,
@@ -387,9 +597,40 @@ export class BaseScraper {
     });
     if (history.length > 20) history.length = 20;
 
+    const rawDatasets =
+      result.sessionDatasets && typeof result.sessionDatasets === "object" ? { ...result.sessionDatasets } : {};
+
+    if (Array.isArray(leads) && leads.length > 0) {
+      rawDatasets[sessionId] = leads.map((l) => ({
+        company: l.company || "",
+        jobTitle: l.jobTitle || "",
+        email: l.email || "",
+        address: l.address || "",
+        contact: l.contact || "",
+        website: l.website || "",
+        link: l.link || "",
+        phone: l.phone || "",
+        source: l.source || portal,
+        extractedAt: l.extractedAt || "",
+      }));
+    }
+
+    // Retain snapshots matching recent history entries and cap total size under ~2 MB
+    const validIds = new Set(history.slice(0, 15).map((h) => h.id));
+    for (const k of Object.keys(rawDatasets)) {
+      if (!validIds.has(k)) delete rawDatasets[k];
+    }
+    const maxBytes = 2 * 1024 * 1024;
+    const orderedNewestFirst = history.map((h) => h.id).filter((hId) => rawDatasets[hId]);
+    while (orderedNewestFirst.length > 1 && JSON.stringify(rawDatasets).length > maxBytes) {
+      const oldest = orderedNewestFirst.pop();
+      delete rawDatasets[oldest];
+    }
+
     await StorageHelper.setMultiple({
       scrapingHistory: history,
       lifetimeStats: stats,
+      sessionDatasets: rawDatasets,
     });
   }
 
@@ -426,7 +667,13 @@ export class BaseScraper {
             const limit = request.limit || this.targetLimit || 50;
             const reset = Boolean(request.reset);
             if (request.tabId) this.tabId = request.tabId;
-            this.start(limit, reset, request.tabId);
+            this.start(limit, reset, request.tabId, {
+              perRunLimit: Boolean(request.perRunLimit),
+              silentFinish: Boolean(request.silentFinish),
+              queueKeyword: request.queueKeyword || "",
+              queueCity: request.queueCity || "",
+              queueSessionId: request.queueSessionId || "",
+            });
             sendResponse({ status: "started" });
           },
           reset: (request, sendResponse) => {

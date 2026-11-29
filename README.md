@@ -28,7 +28,7 @@
 - **Pause & resume** — Pause mid-scrape and resume from the exact position across tab reloads
 - **Multilingual UI** — Full English, German, French, and Arabic (RTL) localization
 - **Theming** — Dark mode, light mode, and system auto-detection
-- **Excel & CSV Export** — Download formatted `.xlsx` workbooks via SheetJS or UTF-8 CSV with BOM, plus 1-click email list copy
+- **Excel Export** — Download formatted `.xlsx` workbooks via SheetJS, plus 1-click email list copy
 - **Session History** — Keep logs of previous extraction runs and re-download datasets anytime
 - **State persistence** — Scraped data is stored in `chrome.storage.local` and survives popup close/reopen
 

@@ -1,9 +1,15 @@
 /**
  * extractors.js — JSON-LD & DOM metadata extractors for company name, address, phone, and website.
  */
+import { PersistentLRUCache } from "./cache.js";
 import { parseHtml } from "./dom.js";
 
-export const companyProfileWebsiteCache = new Map();
+export const companyProfileWebsiteCache = new PersistentLRUCache({
+  storageKey: "companyProfileWebsiteCache",
+  maxEntries: 500,
+  positiveTtlMs: 7 * 24 * 60 * 60 * 1000,
+  negativeTtlMs: 24 * 60 * 60 * 1000,
+});
 
 export function extractCompanyFromDoc(doc) {
   const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
@@ -64,6 +70,60 @@ export function extractCompanyFromDoc(doc) {
     const beiMatch = titleText.match(/\s+bei\s+([^|–—-]+?)(?:\s+in\s+|\s+zu\s+|\s+ab\s+|$)/i);
     if (beiMatch && beiMatch[1] && beiMatch[1].trim().length < 120) {
       return beiMatch[1].trim();
+    }
+  }
+
+  return "";
+}
+
+/**
+ * Extracts the apprenticeship or role title from JSON-LD JobPosting, headings, or <title>.
+ */
+export function extractJobTitleFromDoc(doc, companyName = "") {
+  if (!doc) return "";
+  const cleanText = (s) => (s || "").replace(/\s+/g, " ").trim();
+  const normalizedCompany = cleanText(companyName).toLowerCase();
+
+  const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
+  for (const script of scripts) {
+    try {
+      const data = JSON.parse(script.textContent || "");
+      const items = Array.isArray(data) ? data : data["@graph"] || [data];
+      for (const item of items) {
+        if (item && (item["@type"] === "JobPosting" || item.hiringOrganization)) {
+          const t = cleanText(item.title || item.name);
+          if (t && t.length <= 140 && t.toLowerCase() !== normalizedCompany) {
+            return t;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const titleSelectors = [
+    '[data-testid*="job-title"]',
+    '[class*="job-title"]',
+    '[class*="jobTitle"]',
+    "h1",
+  ];
+  for (const sel of titleSelectors) {
+    const el = doc.querySelector(sel);
+    if (!el) continue;
+    let txt = cleanText(el.textContent);
+    txt = txt.replace(/\s*[|–—-]\s*(ausbildung\.de|ausbildung|azubi\.de|azubi|aubi-plus\.de).*$/i, "").trim();
+    if (txt && txt.length <= 140 && txt.toLowerCase() !== normalizedCompany) {
+      return txt;
+    }
+  }
+
+  const titleTag = doc.querySelector("title");
+  if (titleTag) {
+    let txt = cleanText(titleTag.textContent)
+      .replace(/\s*[|–—-]\s*(ausbildung\.de|ausbildung|azubi\.de|azubi|aubi-plus\.de).*$/i, "")
+      .replace(/\s+bei\s+.+$/i, "")
+      .trim();
+    if (txt && txt.length <= 140 && txt.toLowerCase() !== normalizedCompany) {
+      return txt;
     }
   }
 
@@ -391,8 +451,9 @@ export async function resolveCompanyWebsite(doc, currentHost = "") {
       profileUrl = `https://www.${cleanHost}${profileHref.startsWith("/") ? "" : "/"}${profileHref}`;
     }
 
-    if (companyProfileWebsiteCache.has(profileUrl)) {
-      return companyProfileWebsiteCache.get(profileUrl);
+    const cachedProfileWebsite = await companyProfileWebsiteCache.getAsync(profileUrl);
+    if (cachedProfileWebsite !== undefined) {
+      return cachedProfileWebsite;
     }
 
     console.log(`[DeepLookup] Checking portal company profile for website: ${profileUrl}`);
@@ -404,7 +465,7 @@ export async function resolveCompanyWebsite(doc, currentHost = "") {
     if (resp && resp.success && resp.text) {
       const profileDoc = parseHtml(resp.text);
       website = extractWebsiteFromDoc(profileDoc, currentHost);
-      companyProfileWebsiteCache.set(profileUrl, website);
+      await companyProfileWebsiteCache.setAsync(profileUrl, website || "");
       if (website) {
         console.log(`[DeepLookup] ✓ Discovered company website from profile: ${website}`);
       }

@@ -320,8 +320,33 @@ export class ArbeitsagenturScraper extends BaseScraper {
       return null;
     }
 
+    let jobTitle = "";
+    const detailTitleEl =
+      document.querySelector("#detail-kopfbereich-titel") ||
+      document.querySelector('[id*="detail-kopfbereich"] h1') ||
+      document.querySelector('[id*="detail-kopfbereich"] h2');
+    if (detailTitleEl) {
+      const candidate = detailTitleEl.textContent.trim();
+      if (candidate && candidate.toLowerCase() !== company.toLowerCase()) {
+        jobTitle = candidate;
+      }
+    }
+    if (!jobTitle) {
+      const activeCard = document.querySelector(
+        '[id^="ergebnisliste-item-"].active, [id^="ergebnisliste-item-"][aria-selected="true"]'
+      );
+      if (activeCard) {
+        const tEl = activeCard.querySelector('h2, h3, [class*="titel"]');
+        const candidate = tEl ? tEl.textContent.trim() : "";
+        if (candidate && candidate.toLowerCase() !== company.toLowerCase()) {
+          jobTitle = candidate;
+        }
+      }
+    }
+
     return {
       company: company || "Unknown",
+      jobTitle,
       contact,
       address,
       email,
@@ -348,6 +373,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
       if (!(await this.waitIfPaused())) return;
 
       const cards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
+      this.markCandidatesSeen(cards.length, document);
 
       for (let i = this.currentCardIndex; i < cards.length; i++) {
         if (!this.canContinue()) break;

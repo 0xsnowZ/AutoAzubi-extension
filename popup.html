@@ -261,6 +261,16 @@
             </svg>
           </summary>
           <div class="preview-content">
+            <div class="preview-toolbar hidden" id="preview-toolbar">
+              <div class="preview-search-row">
+                <input type="search" id="preview-search" class="preview-search-input"
+                  placeholder="Filter company, job, email..." data-i18n-placeholder="previewSearchPlaceholder"
+                  autocomplete="off" />
+                <button type="button" id="preview-clear-filtered-btn" class="btn btn-ghost btn-xs hidden"
+                  data-i18n="previewClearPortalBtn">Clear View</button>
+              </div>
+              <div class="preview-portal-pills" id="preview-portal-pills"></div>
+            </div>
             <div class="preview-table-wrap" id="preview-table-wrap">
               <table class="preview-table" id="preview-table">
                 <thead>
@@ -268,6 +278,7 @@
                     <th>#</th>
                     <th data-i18n="previewCompany">Company</th>
                     <th data-i18n="previewEmail">Email</th>
+                    <th class="preview-col-action"></th>
                   </tr>
                 </thead>
                 <tbody id="preview-tbody"></tbody>
@@ -501,6 +512,17 @@
           <polyline points="12 5 19 12 12 19" />
         </svg>
       </button>
+
+      <!-- Multi-City Batch Queue -->
+      <div class="gmaps-queue-card" id="gmaps-queue-card">
+        <div class="gmaps-queue-actions">
+          <button id="gmaps-queue-add-btn" type="button" class="btn btn-secondary btn-sm" data-i18n="gmapsQueueAddBtn">+ Queue</button>
+          <button id="gmaps-queue-run-btn" type="button" class="btn btn-primary btn-sm" data-i18n="gmapsQueueRunBtn" disabled>Run Queue</button>
+          <button id="gmaps-queue-clear-btn" type="button" class="btn btn-ghost btn-sm" data-i18n="gmapsQueueClearBtn" disabled>Clear</button>
+        </div>
+        <div id="gmaps-queue-list" class="gmaps-queue-chips hidden"></div>
+        <div id="gmaps-queue-status" class="gmaps-queue-status hidden"></div>
+      </div>
 
       <!-- Tip -->
       <div class="gmaps-tip">

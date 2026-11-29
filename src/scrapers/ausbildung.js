@@ -5,6 +5,7 @@ import { extractEmailFromHtml } from "../core/email.js";
 import {
   extractAddressFromDoc,
   extractCompanyFromDoc,
+  extractJobTitleFromDoc,
   extractPhoneFromHtml,
   resolveCompanyWebsite,
 } from "../core/extractors.js";
@@ -23,6 +24,7 @@ export class AusbildungScraper extends BaseScraper {
     this.dryPageCount = 0;
     this.MAX_EMPTY_PAGES = 15;
     this.MAX_DRY_PAGES = 20;
+    this.BATCH_SIZE = 3;
   }
 
   extractJobLinksFromDoc(doc) {
@@ -177,6 +179,7 @@ export class AusbildungScraper extends BaseScraper {
         }
       }
 
+      this.markCandidatesSeen(jobLinks.length, pageDoc || (typeof document !== "undefined" ? document : null));
       console.log(`[Ausbildung] Page ${this.page}: ${jobLinks.length} new links found`);
 
       if (jobLinks.length === 0) {
@@ -194,73 +197,72 @@ export class AusbildungScraper extends BaseScraper {
       this.emptyPageCount = 0;
       const countBefore = this.scrapedData.length;
 
-      for (const jobUrl of jobLinks) {
-        if (!this.canContinue()) break;
-        if (!(await this.waitIfPaused())) return;
-
-        this.processedLinks.add(jobUrl);
-        this.processedHits++;
-
-        this.sendProgress(`Job ${this.processedHits} · Page ${this.page}`);
-
-        try {
-          const response = await fetchWithRetry(jobUrl, {
-            credentials: "include",
-            headers: { Accept: "text/html,application/xhtml+xml" },
-          });
-          if (!response.ok) {
-            console.warn(`[Ausbildung] Fetch failed (${response.status}): ${jobUrl}`);
-            continue;
-          }
-
-          const html = await response.text();
-          const doc = parseHtml(html);
-
-          let email = extractEmailFromHtml(html, "ausbildung.de");
-          const website = await resolveCompanyWebsite(doc, "ausbildung.de");
-
-          if (!email && website) {
-            email = await this.fallbackDeepEmailLookup(website, "Ausbildung");
-          }
-
-          if (!email) continue;
-
-          let company = extractCompanyFromDoc(doc);
-          if (!company) {
-            const titleEl = doc.querySelector("h1") || doc.querySelector("title");
-            if (titleEl) {
-              let title = titleEl.textContent.trim();
-              title = title.replace(/\s*[|–—-]\s*(ausbildung\.de|ausbildung).*$/i, "").trim();
-              if (title && title.length < 120) company = title;
+      const batchResult = await this.processBatch(jobLinks, {
+        batchSize: this.BATCH_SIZE,
+        isSeen: (jobUrl) => this.processedLinks.has(jobUrl),
+        markSeen: (jobUrl) => this.processedLinks.add(jobUrl),
+        jitterRangeMs: [150, 350],
+        worker: async (jobUrl) => {
+          this.sendProgress(`Job ${this.processedHits} · Page ${this.page}`);
+          try {
+            const response = await fetchWithRetry(jobUrl, {
+              credentials: "include",
+              headers: { Accept: "text/html,application/xhtml+xml" },
+            });
+            if (!response.ok) {
+              console.warn(`[Ausbildung] Fetch failed (${response.status}): ${jobUrl}`);
+              return;
             }
+
+            const html = await response.text();
+            const doc = parseHtml(html);
+
+            let email = extractEmailFromHtml(html, "ausbildung.de");
+            const website = await resolveCompanyWebsite(doc, "ausbildung.de");
+
+            if (!email && website && this.canContinue()) {
+              email = await this.fallbackDeepEmailLookup(website, "Ausbildung");
+            }
+
+            if (!email || !this.canContinue()) return;
+
+            let company = extractCompanyFromDoc(doc);
+            if (!company) {
+              const titleEl = doc.querySelector("h1") || doc.querySelector("title");
+              if (titleEl) {
+                let title = titleEl.textContent.trim();
+                title = title.replace(/\s*[|–—-]\s*(ausbildung\.de|ausbildung).*$/i, "").trim();
+                if (title && title.length < 120) company = title;
+              }
+            }
+
+            const address = extractAddressFromDoc(doc);
+            const phone = extractPhoneFromHtml(html);
+            const jobTitle = extractJobTitleFromDoc(doc, company);
+
+            const added = this.addLead(
+              {
+                company: company || "Unknown",
+                jobTitle,
+                email,
+                address,
+                contact: "",
+                link: jobUrl,
+                website: website || "",
+                phone,
+              },
+              true
+            );
+
+            if (added) {
+              console.log(`[Ausbildung] ✓ (${this.portalCount}/${this.targetLimit}): ${company} <${email}>`);
+            }
+          } catch (err) {
+            console.error(`[Ausbildung] Error processing ${jobUrl}:`, err);
           }
-
-          const address = extractAddressFromDoc(doc);
-          const phone = extractPhoneFromHtml(html);
-
-          const added = this.addLead(
-            {
-              company: company || "Unknown",
-              email,
-              address,
-              contact: "",
-              link: jobUrl,
-              website: website || "",
-              phone,
-            },
-            true
-          );
-
-          if (added) {
-            console.log(`[Ausbildung] ✓ (${this.portalCount}/${this.targetLimit}): ${company} <${email}>`);
-            await this.saveSession({}, false);
-          }
-        } catch (err) {
-          console.error(`[Ausbildung] Error processing ${jobUrl}:`, err);
-        }
-
-        await sleep(Math.floor(Math.random() * 250) + 200);
-      }
+        },
+      });
+      if (batchResult.pausedOut) return;
 
       if (!this.canContinue()) break;
 

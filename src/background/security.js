@@ -116,3 +116,44 @@ export async function fetchWithSafeRedirects(
   throw new Error("Too many redirects");
 }
 
+/**
+ * Decode an HTTP response ArrayBuffer using Content-Type header charset,
+ * <meta charset> HTML sniff fallback, or UTF-8.
+ */
+export function decodeHttpResponseBuffer(buffer, contentType = "") {
+  const headerMatch = (contentType || "").match(/charset\s*=\s*["']?([\w\-.:]+)["']?/i);
+  let charset = headerMatch ? headerMatch[1].trim() : "";
+
+  if (!charset && buffer) {
+    try {
+      const headBytes = new Uint8Array(buffer.slice(0, 2048));
+      const headText = new TextDecoder("latin1").decode(headBytes);
+      const metaMatch =
+        headText.match(/<meta[^>]+charset\s*=\s*["']?\s*([\w\-.:]+)/i) ||
+        headText.match(/<\?xml[^>]+encoding\s*=\s*["']([\w\-.:]+)["']/i);
+      if (metaMatch && metaMatch[1]) {
+        charset = metaMatch[1].trim();
+      }
+    } catch {
+      // Ignore sniff errors
+    }
+  }
+
+  const candidate = charset || "utf-8";
+  try {
+    return new TextDecoder(candidate).decode(buffer);
+  } catch {
+    return new TextDecoder("utf-8").decode(buffer);
+  }
+}
+
+export async function readDecodedResponseText(res) {
+  if (!res) return "";
+  if (typeof res.arrayBuffer === "function") {
+    const buffer = await res.arrayBuffer();
+    const contentType = res.headers && typeof res.headers.get === "function" ? res.headers.get("content-type") || "" : "";
+    return decodeHttpResponseBuffer(buffer, contentType);
+  }
+  return typeof res.text === "function" ? res.text() : "";
+}
+

@@ -5,6 +5,7 @@ import { extractEmailFromHtml } from "../core/email.js";
 import {
   extractAddressFromDoc,
   extractCompanyFromDoc,
+  extractJobTitleFromDoc,
   extractPhoneFromHtml,
   resolveCompanyWebsite,
 } from "../core/extractors.js";
@@ -21,6 +22,7 @@ export class AzubiScraper extends BaseScraper {
     this.processedLinks = new Set();
     this.emptyPageCount = 0;
     this.MAX_EMPTY_PAGES = 10;
+    this.BATCH_SIZE = 3;
   }
 
   extractJobLinksFromDoc(doc) {
@@ -121,7 +123,9 @@ export class AzubiScraper extends BaseScraper {
         }
       }
 
-      const jobLinks = this.extractJobLinksFromDoc(pageDoc).filter((l) => !this.processedLinks.has(l));
+      const allPageLinks = this.extractJobLinksFromDoc(pageDoc);
+      this.markCandidatesSeen(allPageLinks.length, pageDoc);
+      const jobLinks = allPageLinks.filter((l) => !this.processedLinks.has(l));
       console.log(`[Azubi] Page ${this.page}: found ${jobLinks.length} new job links`);
 
       if (jobLinks.length === 0) {
@@ -137,81 +141,78 @@ export class AzubiScraper extends BaseScraper {
 
       this.emptyPageCount = 0;
 
-      for (const jobUrl of jobLinks) {
-        if (!this.canContinue()) break;
-        if (!(await this.waitIfPaused())) return;
-
-        this.processedLinks.add(jobUrl);
-        this.processedHits++;
-
-        try {
-          const response = await fetchWithRetry(jobUrl, { credentials: "include" });
-          if (!response.ok) {
-            console.warn("[Azubi] Fetch failed:", jobUrl, response.status);
-            continue;
-          }
-
-          const html = await response.text();
-          const doc = parseHtml(html);
-
-          let email = extractEmailFromHtml(html, "azubi.de");
-          const website = await resolveCompanyWebsite(doc, "azubi.de");
-
-          if (!email && website) {
-            email = await this.fallbackDeepEmailLookup(website, "Azubi");
-          }
-
-          if (!email) {
-            console.log("[Azubi] No email found, skipping:", jobUrl);
-            continue;
-          }
-
-          const phone = extractPhoneFromHtml(html);
-          let company = extractCompanyFromDoc(doc);
-
-          if (!company) {
-            const titleEl = doc.querySelector("h1") || doc.querySelector("title");
-            if (titleEl) {
-              let title = titleEl.textContent.trim();
-              title = title.replace(/\s*[|–—-]\s*(azubi\.de|azubi).*$/i, "").trim();
-              if (title && title.length < 120) company = title;
+      const batchResult = await this.processBatch(jobLinks, {
+        batchSize: this.BATCH_SIZE,
+        isSeen: (jobUrl) => this.processedLinks.has(jobUrl),
+        markSeen: (jobUrl) => this.processedLinks.add(jobUrl),
+        jitterRangeMs: [150, 350],
+        worker: async (jobUrl) => {
+          this.sendProgress(`Job ${this.processedHits} · Page ${this.page}`);
+          try {
+            const response = await fetchWithRetry(jobUrl, { credentials: "include" });
+            if (!response.ok) {
+              console.warn("[Azubi] Fetch failed:", jobUrl, response.status);
+              return;
             }
+
+            const html = await response.text();
+            const doc = parseHtml(html);
+
+            let email = extractEmailFromHtml(html, "azubi.de");
+            const website = await resolveCompanyWebsite(doc, "azubi.de");
+
+            if (!email && website && this.canContinue()) {
+              email = await this.fallbackDeepEmailLookup(website, "Azubi");
+            }
+
+            if (!email || !this.canContinue()) {
+              if (!email) console.log("[Azubi] No email found, skipping:", jobUrl);
+              return;
+            }
+
+            const phone = extractPhoneFromHtml(html);
+            let company = extractCompanyFromDoc(doc);
+
+            if (!company) {
+              const titleEl = doc.querySelector("h1") || doc.querySelector("title");
+              if (titleEl) {
+                let title = titleEl.textContent.trim();
+                title = title.replace(/\s*[|–—-]\s*(azubi\.de|azubi).*$/i, "").trim();
+                if (title && title.length < 120) company = title;
+              }
+            }
+
+            const address = extractAddressFromDoc(doc);
+            const jobTitle = extractJobTitleFromDoc(doc, company);
+
+            const added = this.addLead(
+              {
+                company: company || "Unknown",
+                jobTitle,
+                email,
+                address,
+                contact: "",
+                link: jobUrl,
+                website: website || "",
+                phone,
+              },
+              true
+            );
+
+            if (added) {
+              console.log(`[Azubi] Extracted (${this.portalCount}/${this.targetLimit}):`, {
+                company,
+                email,
+                address,
+                phone,
+              });
+            }
+          } catch (err) {
+            console.error("[Azubi] Error fetching:", jobUrl, err);
           }
-
-          const address = extractAddressFromDoc(doc);
-
-          const added = this.addLead(
-            {
-              company: company || "Unknown",
-              email,
-              address,
-              contact: "",
-              link: jobUrl,
-              website: website || "",
-              phone,
-            },
-            true
-          );
-
-          if (added) {
-            console.log(`[Azubi] Extracted (${this.portalCount}/${this.targetLimit}):`, {
-              company,
-              email,
-              address,
-              phone,
-            });
-            await this.saveSession({}, false);
-          }
-        } catch (err) {
-          console.error("[Azubi] Error fetching:", jobUrl, err);
-        }
-
-        await sleep(300);
-
-        if (this.processedLinks.size % 5 === 0) {
-          await this.saveSession({}, false);
-        }
-      }
+        },
+      });
+      if (batchResult.pausedOut) return;
 
       if (this.canContinue()) {
         this.page++;

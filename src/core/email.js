@@ -23,114 +23,153 @@ export function isDuplicateEmail(data, email) {
   return false;
 }
 
+export const EMAIL_SCORE_TIERS = {
+  AUSBILDUNG: 400,
+  HR_CAREERS: 300,
+  SPECIFIC: 200,
+  GENERIC: 100,
+  ADMIN_LEGAL: 25,
+};
+
+/**
+ * Score candidate emails so Ausbildung/HR/recruiting inboxes outrank info@ and datenschutz@.
+ */
+export function scoreEmailPriority(email) {
+  if (!email) return 0;
+  const local = String(email).trim().toLowerCase().split("@")[0] || "";
+  if (/(?:^|[._\-])(ausbildung|azubi|berufsausbildung|lehre|duales[._\-]?studium|nachwuchs)/i.test(local)) {
+    return EMAIL_SCORE_TIERS.AUSBILDUNG;
+  }
+  if (
+    /(?:^|[._\-])(bewerbung|bewerbungen|karriere|career|careers|jobs|job|recruiting|recruitment|personal|personalabteilung|hr|talent|praktikum|human[._\-]?resources)/i.test(
+      local
+    )
+  ) {
+    return EMAIL_SCORE_TIERS.HR_CAREERS;
+  }
+  if (/^(?:datenschutz|privacy|dsb|gdpr|impressum|imprint|legal|recht|webmaster|admin|hostmaster|postmaster|abuse|billing|buchhaltung|rechnung)$/i.test(local)) {
+    return EMAIL_SCORE_TIERS.ADMIN_LEGAL;
+  }
+  if (/^(?:info|kontakt|contact|hello|hallo|hi|mail|office|empfang|post|general|anfrage|service|willkommen)$/i.test(local)) {
+    return EMAIL_SCORE_TIERS.GENERIC;
+  }
+  return EMAIL_SCORE_TIERS.SPECIFIC;
+}
+
+/**
+ * Select highest-priority email from an array of candidate objects/strings.
+ * Each item can be a string or `{ email, bonus }`.
+ */
+export function selectBestEmail(candidates) {
+  let bestEmail = "";
+  let bestScore = -1;
+  for (const item of candidates || []) {
+    const email = typeof item === "string" ? item : item?.email || "";
+    const bonus = typeof item === "string" ? 0 : item?.bonus || 0;
+    const normalized = email.trim().toLowerCase();
+    if (!normalized || !isValidEmail(normalized)) continue;
+    const totalScore = scoreEmailPriority(normalized) + bonus;
+    if (totalScore > bestScore) {
+      bestScore = totalScore;
+      bestEmail = normalized;
+    }
+  }
+  return bestEmail;
+}
+
+function normalizeAndFilterCandidate(rawCandidate, currentHost = "") {
+  if (!rawCandidate) return "";
+  let email = rawCandidate.trim();
+  if (/&#\d+;|&\w+;/.test(email)) {
+    email = decodeHtmlEntities(email).trim();
+  }
+  email = email.toLowerCase();
+  if (!isValidEmail(email)) return "";
+  if (/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|webp|ico)$/i.test(email)) return "";
+  if (/^(?:noreply|no-reply|mailer-daemon)@/i.test(email)) return "";
+  const domain = email.split("@")[1] || "";
+  if (/(?:example\.(?:com|org|net|de)|sentry\.io|wixpress\.com|schema\.org)$/i.test(domain)) return "";
+  const cleanHost = (currentHost || "").replace(/^www\./i, "").toLowerCase();
+  if (cleanHost && (domain === cleanHost || domain.endsWith("." + cleanHost))) return "";
+  return email;
+}
+
+function cleanObfuscatedDataAttr(raw) {
+  return raw
+    .trim()
+    .replace(/###/g, "")
+    .replace(/\s*(?:\(at\)|\[at\])\s*/gi, "@")
+    .replace(/(?:^|\s+)at(?:\s+|$)/gi, "@")
+    .replace(/\s*(?:\(dot\)|\[dot\])\s*/gi, ".")
+    .replace(/(?:^|\s+)dot(?:\s+|$)/gi, ".");
+}
+
 export function extractEmailFromHtml(rawHtml, currentHost = "") {
   if (!rawHtml) return "";
 
-  let email = "";
+  const candidates = [];
+  const pushCandidate = (raw, bonus = 0) => {
+    const clean = normalizeAndFilterCandidate(raw, currentHost);
+    if (clean) candidates.push({ email: clean, bonus });
+  };
 
-  // Strategy 1: href="mailto:..." on .mail anchor
-  const mailtoHref =
-    rawHtml.match(/class="mail"[^>]*href="mailto:([^"?\s]+)"/i) ||
-    rawHtml.match(/href="mailto:([^"?\s]+)"[^>]*class="mail"/i);
-  if (mailtoHref) {
-    email = mailtoHref[1].trim();
+  // Strategy 1 & 2: Explicit .mail anchor href / title
+  const mailClassMatches = [
+    ...rawHtml.matchAll(/class="mail"[^>]*href="mailto:([^"?\s]+)"/gi),
+    ...rawHtml.matchAll(/href="mailto:([^"?\s]+)"[^>]*class="mail"/gi),
+    ...rawHtml.matchAll(/class="mail"[^>]*title="([^"]+@[^"]+)"/gi),
+    ...rawHtml.matchAll(/title="([^"]+@[^"]+)"[^>]*class="mail"/gi),
+  ];
+  for (const m of mailClassMatches) pushCandidate(m[1], 15);
+
+  // Strategy 3: All generic mailto: links
+  for (const m of rawHtml.matchAll(/href=["']?mailto:([^"'?\s>]+)/gi)) {
+    pushCandidate(m[1], 10);
   }
 
-  // Strategy 2: title="..." on .mail anchor
-  if (!email) {
-    const titleMatch =
-      rawHtml.match(/class="mail"[^>]*title="([^"]+@[^"]+)"/i) ||
-      rawHtml.match(/title="([^"]+@[^"]+)"[^>]*class="mail"/i);
-    if (titleMatch) email = titleMatch[1].trim();
-  }
-
-  // Strategy 3: Generic mailto: anywhere
-  if (!email) {
-    const genericMailto = rawHtml.match(/href=["']?mailto:([^"'?\s>]+)/i);
-    if (genericMailto) email = genericMailto[1].trim();
-  }
-
-  // Strategy 4: data-email / data-mail attribute (common obfuscation)
-  if (!email) {
-    const dataEmail =
-      rawHtml.match(/data-email="([^"]+)"/i) ||
-      rawHtml.match(/data-mail="([^"]+)"/i);
-    if (dataEmail) {
-      email = dataEmail[1].trim();
-      email = email.replace(/###/g, "");
-      email = email
-        .replace(/\s*(?:\(at\)|\[at\])\s*/gi, "@")
-        .replace(/(?:^|\s+)at(?:\s+|$)/gi, "@");
-      email = email
-        .replace(/\s*(?:\(dot\)|\[dot\])\s*/gi, ".")
-        .replace(/(?:^|\s+)dot(?:\s+|$)/gi, ".");
-    }
+  // Strategy 4: data-email / data-mail attributes
+  for (const m of rawHtml.matchAll(/data-(?:email|mail)="([^"]+)"/gi)) {
+    pushCandidate(cleanObfuscatedDataAttr(m[1]), 10);
   }
 
   // Strategy 5: onclick handlers with mailto
-  if (!email) {
-    const onclickMailto = rawHtml.match(/onclick="[^"]*mailto:([^"'\s?]+)/i);
-    if (onclickMailto) email = onclickMailto[1].trim();
+  for (const m of rawHtml.matchAll(/onclick="[^"]*mailto:([^"'\s?]+)/gi)) {
+    pushCandidate(m[1], 10);
   }
 
-  // Strategy 6: HTML entity encoded emails (&#109;&#97;&#105;&#108;&#116;&#111;&#58;)
-  if (!email) {
-    const entityMatch = rawHtml.match(/href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;([^"]+)"/i);
-    if (entityMatch) {
-      email = decodeHtmlEntities(entityMatch[1]).trim();
-    }
+  // Strategy 6: HTML entity encoded mailto:
+  for (const m of rawHtml.matchAll(/href="&#109;&#97;&#105;&#108;&#116;&#111;&#58;([^"]+)"/gi)) {
+    pushCandidate(decodeHtmlEntities(m[1]), 10);
   }
 
-  // Strategy 7: Obfuscated [at] / [AT] / [dot] / [DOT]
-  if (!email) {
-    const obfuscatedMatch = rawHtml.match(/[\w.\-]+\s*\[(?:at|AT)\]\s*[\w.\-]+\s*\[(?:dot|DOT)\]\s*[\w.\-]+/);
-    if (obfuscatedMatch) {
-      email = obfuscatedMatch[0]
-        .replace(/\s*\[(?:at|AT)\]\s*/g, "@")
-        .replace(/\s*\[(?:dot|DOT)\]\s*/g, ".");
-    }
+  // Strategy 7: Obfuscated [at] / [dot]
+  for (const m of rawHtml.matchAll(/[\w.\-]+\s*\[(?:at|AT)\]\s*[\w.\-]+\s*\[(?:dot|DOT)\]\s*[\w.\-]+/g)) {
+    pushCandidate(
+      m[0].replace(/\s*\[(?:at|AT)\]\s*/g, "@").replace(/\s*\[(?:dot|DOT)\]\s*/g, "."),
+      5
+    );
   }
 
   // Strategy 8: (at) / (dot) parentheses
-  if (!email) {
-    const parenMatch = rawHtml.match(/[\w.\-]+\s*\(at\)\s*[\w.\-]+\s*\(dot\)\s*[\w.\-]+/i);
-    if (parenMatch) {
-      email = parenMatch[0]
-        .replace(/\s*\(at\)\s*/gi, "@")
-        .replace(/\s*\(dot\)\s*/gi, ".");
-    }
+  for (const m of rawHtml.matchAll(/[\w.\-]+\s*\(at\)\s*[\w.\-]+\s*\(dot\)\s*[\w.\-]+/gi)) {
+    pushCandidate(
+      m[0].replace(/\s*\(at\)\s*/gi, "@").replace(/\s*\(dot\)\s*/gi, "."),
+      5
+    );
   }
 
-  // Strategy 9: Broad email regex on visible text (last resort)
-  if (!email) {
-    const cleanHost = (currentHost || "").replace(/^www\./i, "").toLowerCase();
-    const visibleText = rawHtml
-      .replace(/<!--[\s\S]*?-->/g, " ")
-      .replace(/<script[\s\S]*?<\/script>/gi, "")
-      .replace(/<style[\s\S]*?<\/style>/gi, "")
-      .replace(/<[^>]+>/g, " ");
-    const matches =
-      visibleText.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}/g) || [];
-    for (const m of matches) {
-      const candidate = m.trim().toLowerCase();
-      if (/\.(png|jpg|jpeg|gif|svg|css|js|woff|ttf|webp|ico)$/i.test(candidate)) continue;
-      if (/^(?:noreply|no-reply|mailer-daemon)@/i.test(candidate)) continue;
-      const domain = candidate.split("@")[1] || "";
-      if (/(?:example\.(?:com|org|net|de)|sentry\.io|wixpress\.com|schema\.org)$/i.test(domain)) continue;
-      if (cleanHost && (domain === cleanHost || domain.endsWith("." + cleanHost))) continue;
-      email = candidate;
-      break;
-    }
+  // Strategy 9: Broad email regex on visible text
+  const visibleText = rawHtml
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "")
+    .replace(/<[^>]+>/g, " ");
+  const textMatches =
+    visibleText.match(/[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9]+(?:[.\-][a-zA-Z0-9]+)*\.[a-zA-Z]{2,}/g) || [];
+  for (const m of textMatches) {
+    pushCandidate(m, 0);
   }
 
-  if (email && /&#\d+;|&\w+;/.test(email)) {
-    email = decodeHtmlEntities(email).trim();
-  }
-
-  if (!isValidEmail(email)) {
-    email = "";
-  }
-
-  return email.toLowerCase();
+  return selectBestEmail(candidates);
 }
 

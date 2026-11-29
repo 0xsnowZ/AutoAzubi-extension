@@ -1,10 +1,18 @@
 /**
  * crawler.js — Retry-capable fetch and company website Impressum/Kontakt crawler.
  */
+import { PersistentLRUCache } from "./cache.js";
 import { parseHtml, sleep } from "./dom.js";
-import { extractEmailFromHtml } from "./email.js";
+import { EMAIL_SCORE_TIERS, extractEmailFromHtml, scoreEmailPriority, selectBestEmail } from "./email.js";
 
-export const crawledDomains = new Map();
+export const crawledDomains = new PersistentLRUCache({
+  storageKey: "deepEmailDomainCache",
+  maxEntries: 500,
+  positiveTtlMs: 7 * 24 * 60 * 60 * 1000,
+  negativeTtlMs: 24 * 60 * 60 * 1000,
+});
+
+const inflightDomainCrawls = new Map();
 
 export async function fetchWithRetry(url, options = {}, retries = 2, baseDelayMs = 1000) {
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -31,6 +39,18 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
   if (!websiteUrl) return "";
   if (signal && signal.aborted) return "";
 
+  const discoveredCandidates = [];
+  const considerEmail = (email, sourceUrl) => {
+    if (!email) return false;
+    discoveredCandidates.push(email);
+    if (scoreEmailPriority(email) >= EMAIL_SCORE_TIERS.HR_CAREERS) {
+      console.log(`[DeepLookup] Found priority HR/Ausbildung email on ${sourceUrl}: ${email}`);
+      return true;
+    }
+    console.log(`[DeepLookup] Found candidate email on ${sourceUrl}: ${email}`);
+    return false;
+  };
+
   try {
     let rawUrl = websiteUrl.trim();
     if (!/^https?:\/\//i.test(rawUrl)) {
@@ -49,8 +69,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
 
     if (homeResp && homeResp.success && homeResp.text) {
       const homeEmail = extractEmailFromHtml(homeResp.text);
-      if (homeEmail) {
-        console.log(`[DeepLookup] Found email on page: ${homeEmail}`);
+      if (considerEmail(homeEmail, homeUrl)) {
         return homeEmail;
       }
     }
@@ -62,29 +81,42 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
         const doc = parseHtml(pageHtml);
         const links = Array.from(doc.querySelectorAll("a"));
 
-        const dynamicLinks = [];
+        const careerLinks = [];
+        const impressumLinks = [];
+        const kontaktLinks = [];
         for (const a of links) {
           const text = (a.textContent || "").toLowerCase().trim();
           const href = (a.getAttribute("href") || "").trim();
           if (!href || /^(javascript:|mailto:|tel:|#)/i.test(href)) continue;
 
+          const lowerHref = href.toLowerCase();
+          const isCareer =
+            text.includes("ausbildung") ||
+            text.includes("karriere") ||
+            text.includes("bewerbung") ||
+            lowerHref.includes("ausbildung") ||
+            lowerHref.includes("karriere") ||
+            lowerHref.includes("career") ||
+            lowerHref.includes("jobs");
           const isImpressum =
             text.includes("impressum") ||
-            href.toLowerCase().includes("impressum") ||
-            href.toLowerCase().includes("imprint");
+            lowerHref.includes("impressum") ||
+            lowerHref.includes("imprint");
           const isKontakt =
             text.includes("kontakt") ||
-            href.toLowerCase().includes("kontakt") ||
-            href.toLowerCase().includes("contact");
+            lowerHref.includes("kontakt") ||
+            lowerHref.includes("contact");
 
-          if (isImpressum) {
-            dynamicLinks.unshift(href);
+          if (isCareer) {
+            careerLinks.push(href);
+          } else if (isImpressum) {
+            impressumLinks.push(href);
           } else if (isKontakt) {
-            dynamicLinks.push(href);
+            kontaktLinks.push(href);
           }
         }
 
-        for (const dHref of dynamicLinks) {
+        for (const dHref of [...careerLinks, ...impressumLinks, ...kontaktLinks]) {
           try {
             const resolved = new URL(dHref, homeUrl).href;
             if (["http:", "https:"].includes(new URL(resolved).protocol)) {
@@ -96,8 +128,8 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
     }
 
     const uniqueContactUrls = [...new Set(contactCandidates)].filter((u) => u !== homeUrl && u !== origin + "/");
-    for (const contactUrl of uniqueContactUrls.slice(0, 2)) {
-      if (signal && signal.aborted) return "";
+    for (const contactUrl of uniqueContactUrls.slice(0, 3)) {
+      if (signal && signal.aborted) return selectBestEmail(discoveredCandidates);
       console.log(`[DeepLookup] Trying dynamic contact page: ${contactUrl}`);
       const resp = await chrome.runtime.sendMessage({
         action: "fetch_text_utf8",
@@ -105,29 +137,30 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
       });
       if (resp && resp.success && resp.text) {
         const email = extractEmailFromHtml(resp.text);
-        if (email) {
-          console.log(`[DeepLookup] Found email on ${contactUrl}: ${email}`);
+        if (considerEmail(email, contactUrl)) {
           return email;
         }
       }
     }
 
     if (origin + "/" !== homeUrl) {
-      if (signal && signal.aborted) return "";
+      if (signal && signal.aborted) return selectBestEmail(discoveredCandidates);
       const originResp = await chrome.runtime.sendMessage({
         action: "fetch_text_utf8",
         url: origin + "/",
       });
       if (originResp && originResp.success && originResp.text) {
         const originEmail = extractEmailFromHtml(originResp.text);
-        if (originEmail) {
-          console.log(`[DeepLookup] Found email on root homepage: ${originEmail}`);
+        if (considerEmail(originEmail, origin + "/")) {
           return originEmail;
         }
       }
     }
 
-    const standardPaths = ["/impressum", "/kontakt", "/imprint", "/de/impressum"];
+    const standardPaths =
+      discoveredCandidates.length > 0
+        ? ["/karriere", "/ausbildung", "/impressum", "/kontakt"]
+        : ["/impressum", "/kontakt", "/karriere", "/ausbildung", "/imprint", "/de/impressum"];
     const fallbackCandidates = [];
     for (const p of standardPaths) {
       fallbackCandidates.push(new URL(p, origin).href);
@@ -142,8 +175,9 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
       (u) => u !== homeUrl && u !== origin + "/" && !uniqueContactUrls.includes(u)
     );
 
-    for (const contactUrl of remainingFallbacks.slice(0, 2)) {
-      if (signal && signal.aborted) return "";
+    const maxFallbacks = discoveredCandidates.length > 0 ? 1 : 2;
+    for (const contactUrl of remainingFallbacks.slice(0, maxFallbacks)) {
+      if (signal && signal.aborted) return selectBestEmail(discoveredCandidates);
       console.log(`[DeepLookup] Trying standard fallback page: ${contactUrl}`);
       const resp = await chrome.runtime.sendMessage({
         action: "fetch_text_utf8",
@@ -151,8 +185,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
       });
       if (resp && resp.success && resp.text) {
         const email = extractEmailFromHtml(resp.text);
-        if (email) {
-          console.log(`[DeepLookup] Found email on ${contactUrl}: ${email}`);
+        if (considerEmail(email, contactUrl)) {
           return email;
         }
       }
@@ -161,31 +194,56 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null) {
     console.error("[DeepLookup] Error crawling website for email:", e);
   }
 
-  return "";
+  return selectBestEmail(discoveredCandidates);
 }
 
 export async function crawlWebsiteForEmailWithTimeout(websiteUrl, timeoutMs = 5000) {
+  if (!websiteUrl) return "";
   try {
-    const domain = new URL(websiteUrl).hostname;
-    if (crawledDomains.has(domain)) {
-      return crawledDomains.get(domain);
+    let normalized = websiteUrl.trim();
+    if (!/^https?:\/\//i.test(normalized)) {
+      normalized = "https://" + normalized.replace(/^\/\//, "");
     }
-    const controller = new AbortController();
-    let timeoutId;
-    const timeoutPromise = new Promise((resolve) => {
-      timeoutId = setTimeout(() => {
-        controller.abort();
-        resolve("");
-      }, timeoutMs);
-    });
+    const domain = new URL(normalized).hostname.toLowerCase().replace(/^www\./, "");
+    if (!domain) return "";
 
-    const email = await Promise.race([
-      crawlWebsiteForEmail(websiteUrl, controller.signal),
-      timeoutPromise,
-    ]);
-    clearTimeout(timeoutId);
-    crawledDomains.set(domain, email);
-    return email;
+    const cached = await crawledDomains.getAsync(domain);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    if (inflightDomainCrawls.has(domain)) {
+      return inflightDomainCrawls.get(domain);
+    }
+
+    const crawlPromise = (async () => {
+      const controller = new AbortController();
+      let timeoutId;
+      const timeoutPromise = new Promise((resolve) => {
+        timeoutId = setTimeout(() => {
+          controller.abort();
+          resolve("");
+        }, timeoutMs);
+      });
+
+      try {
+        const email = await Promise.race([
+          crawlWebsiteForEmail(normalized, controller.signal),
+          timeoutPromise,
+        ]);
+        clearTimeout(timeoutId);
+        await crawledDomains.setAsync(domain, email || "");
+        return email || "";
+      } catch {
+        clearTimeout(timeoutId);
+        return "";
+      } finally {
+        inflightDomainCrawls.delete(domain);
+      }
+    })();
+
+    inflightDomainCrawls.set(domain, crawlPromise);
+    return crawlPromise;
   } catch {
     return "";
   }

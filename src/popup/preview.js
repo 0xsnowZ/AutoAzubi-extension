@@ -1,7 +1,27 @@
-const PREVIEW_MAX_ROWS = 6;
+const PREVIEW_MAX_ROWS = 50;
 
 function truncate(str, max) {
   return str.length > max ? str.slice(0, max - 1) + "\u2026" : str;
+}
+
+export function leadIdentityKey(row) {
+  if (!row) return "";
+  return `${String(row.email || "").trim().toLowerCase()}|${String(row.company || "").trim().toLowerCase()}|${row.extractedAt || ""}`;
+}
+
+export function filterPreviewLeads(data, { portal = "all", query = "" } = {}) {
+  const list = Array.isArray(data) ? data : [];
+  const q = (query || "").trim().toLowerCase();
+  return list.filter((row) => {
+    if (!row) return false;
+    if (portal && portal !== "all" && row.source !== portal) return false;
+    if (!q) return true;
+    const haystack = [row.company, row.jobTitle, row.email, row.address, row.contact, row.source]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q);
+  });
 }
 
 export function createPreviewController({
@@ -11,26 +31,136 @@ export function createPreviewController({
   previewEmpty,
   previewTableWrap,
   previewFooterNote,
+  previewToolbar,
+  previewSearch,
+  previewPortalPills,
+  previewClearFilteredBtn,
   sendMessageToTab,
   getStrings,
+  onDeleteLead,
+  onClearFiltered,
 }) {
   let lastPreviewUpdate = 0;
   let previewThrottleTimer = null;
-  let lastRenderedLength = -1;
-  let lastRenderedFirstEmail = null;
+  let rawData = [];
+  let activePortal = "all";
+  let searchQuery = "";
+  let expandedLeadKey = null;
+
+  function renderPortalPills() {
+    if (!previewPortalPills) return;
+    const counts = new Map();
+    for (const row of rawData) {
+      if (!row) continue;
+      const src = row.source || "Unknown";
+      counts.set(src, (counts.get(src) || 0) + 1);
+    }
+
+    if (activePortal !== "all" && !counts.has(activePortal)) {
+      activePortal = "all";
+    }
+
+    const strings = (getStrings && getStrings()) || {};
+    const allLabel = strings.previewAllFilter || "All";
+    const pills = [
+      { key: "all", label: `${allLabel} (${rawData.length})` },
+      ...Array.from(counts.entries()).map(([portal, count]) => ({
+        key: portal,
+        label: `${portal} (${count})`,
+      })),
+    ];
+
+    const frag = document.createDocumentFragment();
+    for (const pill of pills) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `preview-portal-pill${activePortal === pill.key ? " active" : ""}`;
+      btn.textContent = pill.label;
+      btn.addEventListener("click", () => {
+        activePortal = pill.key;
+        renderPreviewTable(rawData);
+      });
+      frag.appendChild(btn);
+    }
+    previewPortalPills.replaceChildren(frag);
+  }
+
+  function createDetailRow(row) {
+    const trDetail = document.createElement("tr");
+    trDetail.className = "preview-detail-row";
+    const td = document.createElement("td");
+    td.colSpan = 4;
+
+    const grid = document.createElement("div");
+    grid.className = "preview-detail-grid";
+
+    const addField = (label, val) => {
+      if (!val) return;
+      const line = document.createElement("div");
+      const b = document.createElement("strong");
+      b.textContent = `${label}: `;
+      line.append(b, document.createTextNode(val));
+      grid.appendChild(line);
+    };
+
+    addField("Role", row.jobTitle);
+    addField("Address", row.address);
+    addField("Contact", row.contact);
+    addField("Phone", row.phone);
+    addField("Portal", row.source);
+
+    const web = row.website || row.link;
+    if (web && /^https?:\/\//i.test(web)) {
+      const line = document.createElement("div");
+      const b = document.createElement("strong");
+      b.textContent = "Website: ";
+      const a = document.createElement("a");
+      a.href = web;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.textContent = truncate(web, 46);
+      line.append(b, a);
+      grid.appendChild(line);
+    }
+
+    td.appendChild(grid);
+    trDetail.appendChild(td);
+    return trDetail;
+  }
 
   function renderPreviewTable(data) {
     if (!previewTbody || !previewCount || !previewEmpty || !previewTableWrap) return;
-    previewCount.textContent = data.length;
-    if (data.length === 0) {
-      lastRenderedLength = 0;
-      lastRenderedFirstEmail = null;
+    rawData = Array.isArray(data) ? data : [];
+
+    const filtered = filterPreviewLeads(rawData, { portal: activePortal, query: searchQuery });
+    const isFiltering = activePortal !== "all" || Boolean(searchQuery.trim());
+    previewCount.textContent = isFiltering ? `${filtered.length}/${rawData.length}` : String(rawData.length);
+
+    if (previewToolbar) {
+      previewToolbar.classList.toggle("hidden", rawData.length === 0);
+    }
+    if (previewClearFilteredBtn) {
+      previewClearFilteredBtn.classList.toggle("hidden", filtered.length === 0);
+    }
+
+    renderPortalPills();
+
+    if (rawData.length === 0 || filtered.length === 0) {
+      const strings = (getStrings && getStrings()) || {};
+      const emptyTitle = previewEmpty.querySelector(".empty-state-title");
+      if (emptyTitle) {
+        emptyTitle.textContent =
+          rawData.length > 0
+            ? strings.previewNoMatches || "No leads match the active filter"
+            : strings.previewEmpty || "No data extracted yet";
+      }
       previewEmpty.classList.remove("hidden");
       previewTableWrap.classList.add("hidden");
       previewTbody.innerHTML = "";
       if (previewFooterNote) previewFooterNote.classList.add("hidden");
       return;
     }
+
     previewEmpty.classList.add("hidden");
     previewTableWrap.classList.remove("hidden");
 
@@ -38,38 +168,75 @@ export function createPreviewController({
       return;
     }
 
-    const firstEmail = data.length > 0 ? data[data.length - 1].email : null;
-    if (data.length === lastRenderedLength && firstEmail === lastRenderedFirstEmail) {
-      return;
-    }
-    lastRenderedLength = data.length;
-    lastRenderedFirstEmail = firstEmail;
-
-    const recent = data.slice(-PREVIEW_MAX_ROWS).reverse();
+    const recent = filtered.slice(-PREVIEW_MAX_ROWS).reverse();
     const fragment = document.createDocumentFragment();
     recent.forEach((row, i) => {
+      const key = leadIdentityKey(row);
+      const isExpanded = expandedLeadKey === key;
+
       const tr = document.createElement("tr");
+      tr.className = "preview-row";
+
       const tdNum = document.createElement("td");
-      tdNum.textContent = data.length - i;
+      tdNum.textContent = String(filtered.length - i);
+
       const tdCompany = document.createElement("td");
-      tdCompany.textContent = truncate(row.company || "\u2014", 22);
-      tdCompany.title = row.company || "";
+      tdCompany.title = [row.company, row.jobTitle].filter(Boolean).join(" — ");
+      const companyNameSpan = document.createElement("span");
+      companyNameSpan.textContent = truncate(row.company || "\u2014", 20);
+      tdCompany.appendChild(companyNameSpan);
+      if (row.jobTitle) {
+        const sub = document.createElement("span");
+        sub.className = "preview-job-sub";
+        sub.textContent = truncate(row.jobTitle, 24);
+        tdCompany.appendChild(sub);
+      }
+
       const tdEmail = document.createElement("td");
-      tdEmail.textContent = truncate(row.email || "\u2014", 24);
+      tdEmail.textContent = truncate(row.email || "\u2014", 22);
       tdEmail.title = row.email || "";
-      tr.append(tdNum, tdCompany, tdEmail);
+
+      const tdAction = document.createElement("td");
+      tdAction.className = "preview-col-action";
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "preview-delete-btn";
+      delBtn.textContent = "×";
+      delBtn.title = "Remove lead";
+      delBtn.setAttribute("aria-label", `Remove ${row.company || row.email || "lead"}`);
+      delBtn.addEventListener("click", (e) => {
+        if (e && typeof e.stopPropagation === "function") e.stopPropagation();
+        if (onDeleteLead) onDeleteLead(row);
+      });
+      tdAction.appendChild(delBtn);
+
+      tr.addEventListener("click", () => {
+        expandedLeadKey = expandedLeadKey === key ? null : key;
+        renderPreviewTable(rawData);
+      });
+
+      tr.append(tdNum, tdCompany, tdEmail, tdAction);
       fragment.appendChild(tr);
+      if (isExpanded) {
+        fragment.appendChild(createDetailRow(row));
+      }
     });
     previewTbody.replaceChildren(fragment);
 
     if (previewFooterNote) {
-      if (data.length > PREVIEW_MAX_ROWS) {
-        const strings = getStrings() || {};
+      const strings = (getStrings && getStrings()) || {};
+      if (isFiltering) {
+        const tpl = strings.previewFilteredHint || "Showing {shown} matching leads ({total} total)";
+        previewFooterNote.textContent = tpl
+          .replace("{shown}", String(filtered.length))
+          .replace("{total}", String(rawData.length));
+        previewFooterNote.classList.remove("hidden");
+      } else if (filtered.length > PREVIEW_MAX_ROWS) {
         const tpl =
           strings.previewFooterHint || "Showing recent {count} of {total} leads • Full dataset in Excel";
         previewFooterNote.textContent = tpl
           .replace("{count}", String(PREVIEW_MAX_ROWS))
-          .replace("{total}", String(data.length));
+          .replace("{total}", String(filtered.length));
         previewFooterNote.classList.remove("hidden");
       } else {
         previewFooterNote.classList.add("hidden");
@@ -100,7 +267,23 @@ export function createPreviewController({
       } else {
         chrome.storage.local.get(["scrapedData"], (res) => {
           if (res.scrapedData) renderPreviewTable(res.scrapedData);
+          else renderPreviewTable([]);
         });
+      }
+    });
+  }
+
+  if (previewSearch) {
+    previewSearch.addEventListener("input", (e) => {
+      searchQuery = (e && e.target ? e.target.value : previewSearch.value) || "";
+      renderPreviewTable(rawData);
+    });
+  }
+
+  if (previewClearFilteredBtn) {
+    previewClearFilteredBtn.addEventListener("click", () => {
+      if (onClearFiltered) {
+        onClearFiltered({ portal: activePortal, query: searchQuery });
       }
     });
   }
@@ -113,6 +296,10 @@ export function createPreviewController({
     });
   }
 
-  return { updatePreviewFromStorage, renderPreviewTable };
+  return {
+    updatePreviewFromStorage,
+    renderPreviewTable,
+    getFilteredData: (data = rawData) => filterPreviewLeads(data, { portal: activePortal, query: searchQuery }),
+    getActiveFilter: () => ({ portal: activePortal, query: searchQuery }),
+  };
 }
-

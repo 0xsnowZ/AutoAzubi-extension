@@ -6,7 +6,7 @@ import { PopupMetrics } from "./metrics.js";
 import { PopupGmaps } from "./gmaps.js";
 import { PopupOnboarding } from "./onboarding.js";
 import { showConflictBanner, showResumeBanner } from "./banners.js";
-import { createPreviewController } from "./preview.js";
+import { createPreviewController, filterPreviewLeads, leadIdentityKey } from "./preview.js";
 import {
   POPUP_STORAGE_KEYS,
   clampLimitWithTotal,
@@ -98,6 +98,12 @@ export async function bindPopup() {
   const allTabs = [tabJobs, tabGmaps, tabHistory].filter(Boolean);
   const allPanels = [mainView, gmapsView, historyView].filter(Boolean);
 
+  function renderHistoryView() {
+    PopupHistory.render(historyList, historyEmpty, currentLang, {
+      onExportExcel: (dataset) => triggerExport(false, dataset),
+    });
+  }
+
   function switchTab(activeTab) {
     closeAllAutocomplete();
     allTabs.forEach((t) => {
@@ -111,7 +117,7 @@ export async function bindPopup() {
     const panel = document.getElementById(panelId);
     if (panel) panel.classList.add("active-view");
     if (activeTab === tabHistory && historyView) {
-      PopupHistory.render(historyList, historyEmpty, currentLang);
+      renderHistoryView();
     }
   }
 
@@ -264,13 +270,14 @@ export async function bindPopup() {
     if (statusClass.includes("status-idle")) statusText.innerText = i18n[lang]["statusIdle"];
     else if (statusClass.includes("status-running")) statusText.innerText = i18n[lang]["statusRunning"];
     else if (statusClass.includes("status-finished")) statusText.innerText = i18n[lang]["statusFinished"];
+    else if (statusClass.includes("status-warning")) statusText.innerText = i18n[lang]["selectorDriftStatus"];
     else if (statusClass.includes("status-paused")) {
       const isWaitingCaptcha = Object.values(i18n).some((dict) => statusText.innerText === dict.waitingCaptcha);
       statusText.innerText = isWaitingCaptcha ? i18n[lang]["waitingCaptcha"] : i18n[lang]["statusPaused"];
     }
 
     if (historyView && historyView.classList.contains("active-view")) {
-      PopupHistory.render(historyList, historyEmpty, lang);
+      renderHistoryView();
     }
   }
 
@@ -412,10 +419,18 @@ export async function bindPopup() {
         activityLog.classList.add("active");
         if (metricsRow) metricsRow.classList.remove("hidden");
 
-        activityLog.innerText =
-          data && (data.early || data.empty)
-            ? i18n[currentLang]["activityStopped"]
-            : i18n[currentLang]["activityDownload"];
+        if (data && data.selectorDrift && count === 0) {
+          statusText.innerText = i18n[currentLang]["selectorDriftStatus"] || "Check Selectors";
+          statusText.className = "status-value status-warning";
+          activityLog.innerText =
+            i18n[currentLang]["activitySelectorDrift"] ||
+            "No matching listings found — site layout may have changed.";
+        } else {
+          activityLog.innerText =
+            data && (data.early || data.empty)
+              ? i18n[currentLang]["activityStopped"]
+              : i18n[currentLang]["activityDownload"];
+        }
         updateProgress();
       } else if (status === "error") {
         progressContainer.classList.remove("active");
@@ -694,31 +709,60 @@ export async function bindPopup() {
     return xlsxLoadPromise;
   }
 
-  function triggerExport(isAuto = false) {
-    const doExport = async (data) => {
-      if (data && data.length > 0) {
-        try {
-          await ensureXlsxLoaded();
-          downloadExcel(data);
-          const toastKey = isAuto ? "toastAutoExported" : "toastExported";
-          showToast(toastContainer, i18n[currentLang][toastKey], "success");
-        } catch (err) {
-          console.error("Failed to load Excel exporter:", err);
-          showToast(toastContainer, i18n[currentLang]["toastError"], "error");
-        }
-      }
-    };
+  function fetchCurrentDataset(cb) {
     sendMessageToTab({ action: "getData" }, (response) => {
       if (response && response.data && response.data.length > 0) {
-        doExport(response.data);
+        cb(response.data);
       } else {
         chrome.storage.local.get(["scrapedData"], (res) => {
-          if (res.scrapedData && res.scrapedData.length > 0) {
-            doExport(res.scrapedData);
-          }
+          cb((res && res.scrapedData) || []);
         });
       }
     });
+  }
+
+  function triggerExport(isAuto = false, explicitData = null) {
+    const doExport = async (data) => {
+      if (!data || data.length === 0) return;
+      try {
+        await ensureXlsxLoaded();
+        downloadExcel(data);
+        const toastKey = isAuto ? "toastAutoExported" : "toastExported";
+        showToast(toastContainer, i18n[currentLang][toastKey], "success");
+      } catch (err) {
+        console.error("Failed to export leads:", err);
+        showToast(toastContainer, i18n[currentLang]["toastError"], "error");
+      }
+    };
+
+    if (explicitData) {
+      doExport(explicitData);
+      return;
+    }
+
+    fetchCurrentDataset((allData) => {
+      const scoped = getFilteredData ? getFilteredData(allData) : allData;
+      doExport(scoped.length > 0 || !isAuto ? scoped : allData);
+    });
+  }
+
+  function syncLeadMutations(nextList, removedCount = 1, toastKey = "toastLeadDeleted") {
+    const remainingPortalCount = activePortalLabel
+      ? nextList.filter((d) => d && d.source === activePortalLabel).length
+      : nextList.length;
+    countDisplay.innerText = String(nextList.length === 0 ? 0 : remainingPortalCount || nextList.length);
+    const empty = nextList.length === 0;
+    if (downloadExcelBtn) downloadExcelBtn.disabled = empty;
+    if (copyEmailsBtn) copyEmailsBtn.disabled = empty;
+    updateProgress();
+    chrome.storage.local.set(
+      { scrapedData: nextList, lastDisplayCount: remainingPortalCount || nextList.length },
+      () => {
+        renderPreviewTable(nextList);
+        const tpl = i18n[currentLang][toastKey] || "Updated leads";
+        showToast(toastContainer, tpl.replace("{count}", String(removedCount)), "info");
+      }
+    );
   }
 
   // Initialize telemetry and preview controllers
@@ -730,15 +774,42 @@ export async function bindPopup() {
     getI18nString: (key) => i18n[currentLang][key],
   });
 
-  const { updatePreviewFromStorage } = createPreviewController({
+  const { updatePreviewFromStorage, renderPreviewTable, getFilteredData } = createPreviewController({
     previewSection: document.getElementById("preview-section"),
     previewCount: document.getElementById("preview-count"),
     previewTbody: document.getElementById("preview-tbody"),
     previewEmpty: document.getElementById("preview-empty"),
     previewTableWrap: document.getElementById("preview-table-wrap"),
     previewFooterNote: document.getElementById("preview-footer-note"),
+    previewToolbar: document.getElementById("preview-toolbar"),
+    previewSearch: document.getElementById("preview-search"),
+    previewPortalPills: document.getElementById("preview-portal-pills"),
+    previewClearFilteredBtn: document.getElementById("preview-clear-filtered-btn"),
     sendMessageToTab,
     getStrings: () => i18n[currentLang],
+    onDeleteLead: (targetLead) => {
+      const targetKey = leadIdentityKey(targetLead);
+      chrome.storage.local.get(["scrapedData"], (res) => {
+        const current = Array.isArray(res && res.scrapedData) ? res.scrapedData : [];
+        let deleted = false;
+        const next = current.filter((item) => {
+          if (!deleted && leadIdentityKey(item) === targetKey) {
+            deleted = true;
+            return false;
+          }
+          return true;
+        });
+        syncLeadMutations(next, 1, "toastLeadDeleted");
+      });
+    },
+    onClearFiltered: ({ portal, query }) => {
+      chrome.storage.local.get(["scrapedData"], (res) => {
+        const current = Array.isArray(res && res.scrapedData) ? res.scrapedData : [];
+        const matched = new Set(filterPreviewLeads(current, { portal, query }));
+        const next = current.filter((item) => !matched.has(item));
+        syncLeadMutations(next, matched.size, "toastFilteredCleared");
+      });
+    },
   });
 
   // Wire all DOM & runtime event listeners synchronously before async init
@@ -1001,6 +1072,13 @@ export async function bindPopup() {
     keywordDropdown: document.getElementById("gmaps-keyword-dropdown"),
     cityDropdown: document.getElementById("gmaps-city-dropdown"),
     searchBtn: gmapsSearchBtn,
+    queueListEl: document.getElementById("gmaps-queue-list"),
+    queueAddBtn: document.getElementById("gmaps-queue-add-btn"),
+    queueRunBtn: document.getElementById("gmaps-queue-run-btn"),
+    queueClearBtn: document.getElementById("gmaps-queue-clear-btn"),
+    queueStatusEl: document.getElementById("gmaps-queue-status"),
+    getLimit: () => parseInt(limitInput.value, 10) || 50,
+    getSettings,
     toastContainer,
     getI18nString: (key) => i18n[currentLang][key],
     onSearchComplete: () => tabJobs.click(),
@@ -1039,18 +1117,9 @@ export async function bindPopup() {
         }
       };
 
-      sendMessageToTab({ action: "getData" }, (response) => {
-        if (response && response.data && response.data.length > 0) {
-          doCopy(response.data);
-        } else {
-          chrome.storage.local.get(["scrapedData"], (res) => {
-            if (res.scrapedData && res.scrapedData.length > 0) {
-              doCopy(res.scrapedData);
-            } else {
-              showToast(toastContainer, i18n[currentLang]["toastNoEmails"], "warning");
-            }
-          });
-        }
+      fetchCurrentDataset((allData) => {
+        const scoped = getFilteredData ? getFilteredData(allData) : allData;
+        doCopy(scoped);
       });
     });
   }
@@ -1073,10 +1142,11 @@ export async function bindPopup() {
         chrome.storage.local.set(
           {
             scrapingHistory: [],
+            sessionDatasets: {},
             lifetimeStats: { totalLeads: 0, totalChecked: 0, sessionsCount: 0, portalStats: {} },
           },
           () => {
-            PopupHistory.render(historyList, historyEmpty, currentLang);
+            renderHistoryView();
             showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
           }
         );
@@ -1089,6 +1159,10 @@ export async function bindPopup() {
   }
 
   chrome.runtime.onMessage.addListener((request) => {
+    if (request.action === "gmapsQueueProgress") {
+      PopupGmaps.updateQueueStatus(request);
+      return;
+    }
     if (request.tabId && tab && tab.id && request.tabId !== tab.id) {
       return;
     }
@@ -1118,7 +1192,7 @@ export async function bindPopup() {
       const displayCount = request.portalCount !== undefined ? request.portalCount : request.count;
       animateCount(countDisplay, displayCount);
       activityLog.classList.remove("throttling");
-      if (!(request.early || request.empty)) {
+      if (!(request.early || request.empty || request.selectorDrift)) {
         fireConfetti();
       }
       setTimeout(() => {
@@ -1129,9 +1203,17 @@ export async function bindPopup() {
       const count = displayCount || 0;
       chrome.storage.local.set({ lastDisplayCount: count });
       PopupMetrics.saveFinalMetrics(count);
-      showToast(toastContainer, `${i18n[currentLang]["toastFinished"]} — ${count} leads`, "success");
+      if (request.selectorDrift && count === 0) {
+        showToast(
+          toastContainer,
+          i18n[currentLang]["toastSelectorDrift"] || "Portal layout may have changed (0 listings matched)",
+          "warning"
+        );
+      } else {
+        showToast(toastContainer, `${i18n[currentLang]["toastFinished"]} — ${count} leads`, "success");
+      }
       if (historyView && historyView.classList.contains("active-view")) {
-        PopupHistory.render(historyList, historyEmpty, currentLang);
+        renderHistoryView();
       }
       updatePreviewFromStorage(true);
 

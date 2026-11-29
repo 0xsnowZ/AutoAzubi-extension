@@ -5,6 +5,7 @@ import { extractEmailFromHtml } from "../core/email.js";
 import {
   extractAddressFromDoc,
   extractCompanyFromDoc,
+  extractJobTitleFromDoc,
   extractPhoneFromHtml,
   resolveCompanyWebsite,
 } from "../core/extractors.js";
@@ -146,6 +147,7 @@ export class AubiPlusScraper extends BaseScraper {
       needsNextNavigation = true;
 
       const cards = docToSearch.querySelectorAll(".my-3.text-primary-dark.overflow-hidden.rounded-3");
+      this.markCandidatesSeen(cards.length, docToSearch);
       if (cards.length === 0) {
         console.log("[AubiPlus] No cards found on this page.");
         break;
@@ -186,110 +188,84 @@ export class AubiPlusScraper extends BaseScraper {
 
       this.emptyPageCount = 0;
 
-      for (let i = 0; i < cardUrls.length; ) {
-        if (!this.canContinue()) break;
-        if (!(await this.waitIfPaused())) return;
+      const batchResult = await this.processBatch(cardUrls, {
+        batchSize: this.BATCH_SIZE,
+        isSeen: (href) => this.seenUrls.has(href),
+        markSeen: (href) => this.seenUrls.add(href),
+        jitterRangeMs: 200,
+        worker: async (href) => {
+          try {
+            const response = await fetchWithRetry(href);
+            const text = await response.text();
+            const doc = parseHtml(text);
 
-        const remaining = Math.max(this.targetLimit - this.portalCount, 1);
-        const effectiveBatch = remaining <= this.BATCH_SIZE ? remaining : this.BATCH_SIZE;
-        const batch = cardUrls.slice(i, i + effectiveBatch);
-        i += batch.length;
-        this.processedHits += batch.length;
+            const companyName =
+              extractCompanyFromDoc(doc) ||
+              (() => {
+                const el = doc.querySelector(".fs-6.mb-0.lh-1");
+                return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
+              })();
 
-        const results = await Promise.allSettled(
-          batch.map(async (href) => {
-            try {
-              const response = await fetchWithRetry(href);
-              const text = await response.text();
-              const doc = parseHtml(text);
-
-              const companyName =
-                extractCompanyFromDoc(doc) ||
-                (() => {
-                  const el = doc.querySelector(".fs-6.mb-0.lh-1");
-                  return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
-                })();
-
-              const address =
-                extractAddressFromDoc(doc) ||
-                (() => {
-                  const icons = doc.querySelectorAll(".fa-location-dot");
-                  for (const icon of icons) {
-                    if (icon.nextElementSibling && icon.nextElementSibling.tagName === "SPAN") {
-                      return icon.nextElementSibling.textContent.trim();
-                    }
+            const address =
+              extractAddressFromDoc(doc) ||
+              (() => {
+                const icons = doc.querySelectorAll(".fa-location-dot");
+                for (const icon of icons) {
+                  if (icon.nextElementSibling && icon.nextElementSibling.tagName === "SPAN") {
+                    return icon.nextElementSibling.textContent.trim();
                   }
-                  return "";
-                })();
-
-              const email = extractEmailFromHtml(text, "aubi-plus.de");
-              const website = await resolveCompanyWebsite(doc, "aubi-plus.de");
-              const phone =
-                (() => {
-                  const el = doc.querySelector(".phoneNumber");
-                  return el ? el.textContent.trim() : "";
-                })() || extractPhoneFromHtml(text);
-
-              const contact = (() => {
-                const contactMatch = text.match(/<strong>\s*((?:Frau|Herr)\s+[^<]+?)\s*<\/strong>/i);
-                if (contactMatch) return contactMatch[1].trim();
-                const altMatch = text.match(/ansprechpartner[^>]*alt="([^"]+)"/i);
-                if (altMatch) return altMatch[1].trim();
+                }
                 return "";
               })();
 
-              return {
-                href,
-                companyName,
-                address,
-                email,
-                phone,
-                contact,
-                website,
-              };
-            } catch (err) {
-              console.error("[AubiPlus] Error fetching details:", err);
-              return null;
+            let email = extractEmailFromHtml(text, "aubi-plus.de");
+            const website = await resolveCompanyWebsite(doc, "aubi-plus.de");
+            const phone =
+              (() => {
+                const el = doc.querySelector(".phoneNumber");
+                return el ? el.textContent.trim() : "";
+              })() || extractPhoneFromHtml(text);
+
+            const contact = (() => {
+              const contactMatch = text.match(/<strong>\s*((?:Frau|Herr)\s+[^<]+?)\s*<\/strong>/i);
+              if (contactMatch) return contactMatch[1].trim();
+              const altMatch = text.match(/ansprechpartner[^>]*alt="([^"]+)"/i);
+              if (altMatch) return altMatch[1].trim();
+              return "";
+            })();
+
+            if (!email && website && this.canContinue()) {
+              email = await this.fallbackDeepEmailLookup(website, "AubiPlus");
             }
-          })
-        );
 
-        for (const href of batch) {
-          this.seenUrls.add(href);
-        }
-        for (const result of results) {
-          if (result.status !== "fulfilled" || !result.value) continue;
-          if (!this.canContinue()) break;
+            if (!this.canContinue()) return;
 
-          const { href, companyName, address, phone, contact, website } = result.value;
-          let email = result.value.email;
+            if (!email) {
+              this.sendProgress(`Checking: ${companyName || "Unknown"} (no email)`);
+              return;
+            }
 
-          if (!email && website) {
-            email = await this.fallbackDeepEmailLookup(website, "AubiPlus");
+            const jobTitle = extractJobTitleFromDoc(doc, companyName);
+
+            this.addLead(
+              {
+                company: companyName,
+                jobTitle,
+                email,
+                address,
+                contact: contact || "",
+                link: href,
+                website: website || "",
+                phone,
+              },
+              true
+            );
+          } catch (err) {
+            console.error("[AubiPlus] Error fetching details:", err);
           }
-
-          if (!email) {
-            this.sendProgress(`Checking: ${companyName || "Unknown"} (no email)`);
-            continue;
-          }
-
-          this.addLead(
-            {
-              company: companyName,
-              email,
-              address,
-              contact: contact || "",
-              link: href,
-              website: website || "",
-              phone,
-            },
-            true
-          );
-        }
-
-        await this.saveSession({}, false);
-        await sleep(200);
-      }
+        },
+      });
+      if (batchResult.pausedOut) return;
 
       this._pageCompleted = true;
       this.currentPage++;

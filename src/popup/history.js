@@ -1,4 +1,5 @@
 import { AutoAzubiI18n } from "./i18n.js";
+import { downloadExcel } from "./export.js";
 
 export const PopupHistory = {
   _portalColors: {
@@ -43,96 +44,125 @@ export const PopupHistory = {
     return stats;
   },
 
-  render(listEl, emptyEl, currentLang) {
+  render(listEl, emptyEl, currentLang, options = {}) {
     if (!listEl || !emptyEl) return;
 
-    chrome.storage.local.get(["scrapingHistory", "lifetimeStats", "scrapedData", "uiLang"], (result) => {
-      const browserCode =
-        (typeof navigator !== "undefined" && navigator.language && navigator.language.slice(0, 2).toLowerCase()) ||
-        "en";
-      const lang = currentLang || result.uiLang || (["de", "fr", "ar", "en"].includes(browserCode) ? browserCode : "en");
-      const localeMap = { de: "de-DE", fr: "fr-FR", ar: "ar-SA", en: "en-US" };
-      const activeLocale = localeMap[lang] || "en-US";
+    chrome.storage.local.get(
+      ["scrapingHistory", "lifetimeStats", "scrapedData", "sessionDatasets", "uiLang"],
+      (result) => {
+        const browserCode =
+          (typeof navigator !== "undefined" && navigator.language && navigator.language.slice(0, 2).toLowerCase()) ||
+          "en";
+        const lang = currentLang || result.uiLang || (["de", "fr", "ar", "en"].includes(browserCode) ? browserCode : "en");
+        const localeMap = { de: "de-DE", fr: "fr-FR", ar: "ar-SA", en: "en-US" };
+        const activeLocale = localeMap[lang] || "en-US";
 
-      const history = result.scrapingHistory || [];
-      const stats = this._getOrMigrateStats(result, history);
+        const history = result.scrapingHistory || [];
+        const stats = this._getOrMigrateStats(result, history);
+        const sessionDatasets = result.sessionDatasets || {};
+        const liveData = Array.isArray(result.scrapedData) ? result.scrapedData : [];
 
-      const strings = AutoAzubiI18n[lang] || AutoAzubiI18n.en || {};
-      const getStr = (key, fallback) => strings[key] || fallback || key;
+        const strings = AutoAzubiI18n[lang] || AutoAzubiI18n.en || {};
+        const getStr = (key, fallback) => strings[key] || fallback || key;
 
-      this._renderLifetimeDashboard(stats, history, getStr);
+        this._renderLifetimeDashboard(stats, history, getStr);
 
-      if (history.length === 0) {
-        emptyEl.classList.remove("hidden");
+        if (history.length === 0) {
+          emptyEl.classList.remove("hidden");
+          listEl.querySelectorAll(".history-card").forEach((c) => c.remove());
+          return;
+        }
+
+        emptyEl.classList.add("hidden");
         listEl.querySelectorAll(".history-card").forEach((c) => c.remove());
-        return;
+
+        history.forEach((s) => {
+          const date = new Date(s.date);
+          const dateStr = date.toLocaleDateString(activeLocale, {
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          });
+          const timeStr = date.toLocaleTimeString(activeLocale, {
+            hour: "2-digit",
+            minute: "2-digit",
+          });
+          const dur = this.formatDuration(s.durationMs || 0);
+          const speed = s.durationMs > 6000 ? (s.leadsFound / (s.durationMs / 60000)).toFixed(1) + "/min" : "\u2014";
+
+          const card = document.createElement("div");
+          card.className = "history-card";
+
+          const dot = document.createElement("div");
+          dot.className = "timeline-dot";
+          const pColor = this._portalColors[s.portal] || this._portalColors.Unknown;
+          dot.style.background = pColor;
+
+          const body = document.createElement("div");
+          body.className = "timeline-body";
+
+          const top = document.createElement("div");
+          top.className = "timeline-top";
+          const badge = document.createElement("span");
+          badge.className = "history-portal-badge";
+          badge.textContent = s.portal || getStr("unknownPortal", "Unknown");
+          badge.style.color = pColor;
+          badge.style.background = `${pColor}18`;
+
+          const leadsSpan = document.createElement("span");
+          leadsSpan.className = "history-leads-count";
+          leadsSpan.textContent = s.leadsFound + " ";
+          const unitSpan = document.createElement("span");
+          unitSpan.className = "history-leads-unit";
+          unitSpan.textContent = getStr("leadsUnit", "leads");
+          leadsSpan.appendChild(unitSpan);
+          top.append(badge, leadsSpan);
+
+          const meta = document.createElement("div");
+          meta.className = "timeline-meta";
+          const timeSpan = document.createElement("span");
+          timeSpan.textContent = `${timeStr} \u00B7 ${dateStr}`;
+          const pills = document.createElement("span");
+          pills.className = "timeline-pills";
+          const speedPill = document.createElement("span");
+          speedPill.className = "timeline-pill";
+          speedPill.textContent = speed;
+          const durPill = document.createElement("span");
+          durPill.className = "timeline-pill";
+          durPill.textContent = dur;
+          pills.append(speedPill, durPill);
+          meta.append(timeSpan, pills);
+
+          body.append(top, meta);
+
+          const sessionLeads =
+            (Array.isArray(sessionDatasets[s.id]) && sessionDatasets[s.id].length > 0
+              ? sessionDatasets[s.id]
+              : liveData.filter((d) => d && d.sessionId === s.id)) || [];
+
+          if (sessionLeads.length > 0) {
+            const actions = document.createElement("div");
+            actions.className = "history-export-actions";
+
+            const xlsxBtn = document.createElement("button");
+            xlsxBtn.type = "button";
+            xlsxBtn.className = "history-export-btn";
+            xlsxBtn.dataset.exportFormat = "xlsx";
+            xlsxBtn.textContent = `↓ ${getStr("historyDownloadExcel", "Excel")}`;
+            xlsxBtn.addEventListener("click", () => {
+              if (options.onExportExcel) options.onExportExcel(sessionLeads, s);
+              else downloadExcel(sessionLeads);
+            });
+
+            actions.appendChild(xlsxBtn);
+            body.appendChild(actions);
+          }
+
+          card.append(dot, body);
+          listEl.appendChild(card);
+        });
       }
-
-      emptyEl.classList.add("hidden");
-      listEl.querySelectorAll(".history-card").forEach((c) => c.remove());
-
-      history.forEach((s) => {
-        const date = new Date(s.date);
-        const dateStr = date.toLocaleDateString(activeLocale, {
-          day: "2-digit",
-          month: "short",
-          year: "numeric",
-        });
-        const timeStr = date.toLocaleTimeString(activeLocale, {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        const dur = this.formatDuration(s.durationMs || 0);
-        const speed = s.durationMs > 6000 ? (s.leadsFound / (s.durationMs / 60000)).toFixed(1) + "/min" : "\u2014";
-
-        const card = document.createElement("div");
-        card.className = "history-card";
-
-        const dot = document.createElement("div");
-        dot.className = "timeline-dot";
-        const pColor = this._portalColors[s.portal] || this._portalColors.Unknown;
-        dot.style.background = pColor;
-
-        const body = document.createElement("div");
-        body.className = "timeline-body";
-
-        const top = document.createElement("div");
-        top.className = "timeline-top";
-        const badge = document.createElement("span");
-        badge.className = "history-portal-badge";
-        badge.textContent = s.portal || getStr("unknownPortal", "Unknown");
-        badge.style.color = pColor;
-        badge.style.background = `${pColor}18`;
-
-        const leadsSpan = document.createElement("span");
-        leadsSpan.className = "history-leads-count";
-        leadsSpan.textContent = s.leadsFound + " ";
-        const unitSpan = document.createElement("span");
-        unitSpan.className = "history-leads-unit";
-        unitSpan.textContent = getStr("leadsUnit", "leads");
-        leadsSpan.appendChild(unitSpan);
-        top.append(badge, leadsSpan);
-
-        const meta = document.createElement("div");
-        meta.className = "timeline-meta";
-        const timeSpan = document.createElement("span");
-        timeSpan.textContent = `${timeStr} \u00B7 ${dateStr}`;
-        const pills = document.createElement("span");
-        pills.className = "timeline-pills";
-        const speedPill = document.createElement("span");
-        speedPill.className = "timeline-pill";
-        speedPill.textContent = speed;
-        const durPill = document.createElement("span");
-        durPill.className = "timeline-pill";
-        durPill.textContent = dur;
-        pills.append(speedPill, durPill);
-        meta.append(timeSpan, pills);
-
-        body.append(top, meta);
-        card.append(dot, body);
-        listEl.appendChild(card);
-      });
-    });
+    );
   },
 
   _renderLifetimeDashboard(stats, history, getStr) {

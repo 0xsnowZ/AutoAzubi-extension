@@ -7,7 +7,6 @@ import {
   _rowToArray,
   _extractUniqueEmails,
   _exportHeaders,
-  _sanitizeCsvCell,
 } from "../src/popup/export.js";
 
 test("Export - _splitAddress parses German addresses correctly", () => {
@@ -40,16 +39,6 @@ test("Export - _splitAddress parses German addresses correctly", () => {
   assert.equal(t6.street, "Remote / Deutschlandweit");
   assert.equal(t6.plz, "");
   assert.equal(t6.city, "");
-});
-
-test("Export - _sanitizeCsvCell prevents CSV formula injection (CWE-1236)", () => {
-  assert.equal(_sanitizeCsvCell("=cmd|' /C calc'!A0"), "'=cmd|' /C calc'!A0");
-  assert.equal(_sanitizeCsvCell("+49 123456"), "'+49 123456");
-  assert.equal(_sanitizeCsvCell("-50"), "'-50");
-  assert.equal(_sanitizeCsvCell("@SUM(1+1)"), "'@SUM(1+1)");
-  assert.equal(_sanitizeCsvCell("\talert(1)"), "'\talert(1)");
-  assert.equal(_sanitizeCsvCell("Normal Company GmbH"), "Normal Company GmbH");
-  assert.equal(_sanitizeCsvCell(""), "");
 });
 
 test("Export - _cleanPhone strips prefixes and suffixes", () => {
@@ -90,11 +79,13 @@ test("Export - _extractUniqueEmails validates and deduplicates emails", () => {
   assert.deepEqual(emails, ["user1@example.com", "user3@sub.domain.de"]);
 });
 
-test("Export - _rowToArray generates 10 ordered columns matching _exportHeaders", () => {
-  assert.equal(_exportHeaders.length, 10);
+test("Export - _rowToArray generates 11 ordered columns matching _exportHeaders", () => {
+  assert.equal(_exportHeaders.length, 11);
+  assert.equal(_exportHeaders[1], "Job Title");
 
   const sampleLead = {
     company: "Siemens AG &amp; Co.",
+    jobTitle: "Fachinformatiker &amp; Systemintegration",
     email: "azubi@siemens.de",
     address: "Werner-von-Siemens-Str. 1, 80333 München",
     contact: "Herr M&uuml;ller",
@@ -105,15 +96,16 @@ test("Export - _rowToArray generates 10 ordered columns matching _exportHeaders"
   };
 
   const row = _rowToArray(sampleLead);
-  assert.equal(row.length, 10);
+  assert.equal(row.length, 11);
   assert.equal(row[0], "Siemens AG & Co.");
-  assert.equal(row[1], "azubi@siemens.de");
-  assert.equal(row[2], "Werner-von-Siemens-Str. 1");
-  assert.equal(row[3], "80333");
-  assert.equal(row[4], "München");
-  assert.equal(row[5], "Herr Müller");
-  assert.equal(row[6], "https://siemens.com");
-  assert.equal(row[7], "089 12345");
-  assert.equal(row[8], "Ausbildung.de");
-  assert.equal(row[9], "2026-10-12T10:00:00Z");
+  assert.equal(row[1], "Fachinformatiker & Systemintegration");
+  assert.equal(row[2], "azubi@siemens.de");
+  assert.equal(row[3], "Werner-von-Siemens-Str. 1");
+  assert.equal(row[4], "80333");
+  assert.equal(row[5], "München");
+  assert.equal(row[6], "Herr Müller");
+  assert.equal(row[7], "https://siemens.com");
+  assert.equal(row[8], "089 12345");
+  assert.equal(row[9], "Ausbildung.de");
+  assert.equal(row[10], "2026-10-12T10:00:00Z");
 });

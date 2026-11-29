@@ -75,6 +75,7 @@ export function _deduplicateData(data) {
 
 export const _exportHeaders = [
   "Company Name",
+  "Job Title",
   "Email",
   "Street",
   "PLZ",
@@ -91,6 +92,7 @@ export function _rowToArray(row) {
   const addr = _splitAddress(_decodeEntities(row.address || ""));
   return [
     _decodeEntities(row.company || ""),
+    _decodeEntities(row.jobTitle || ""),
     row.email || "",
     addr.street,
     addr.plz,
@@ -145,43 +147,6 @@ export function copyEmailsToClipboard(data) {
     console.error("Failed to copy emails to clipboard:", err);
     return Promise.resolve({ success: false, count: uniqueEmails.length, text: formatted, error: err });
   }
-}
-
-export function _sanitizeCsvCell(val) {
-  let str = String(val === null || val === undefined ? "" : val);
-  if (/^[=+\-@\t\r]/.test(str)) {
-    str = "'" + str;
-  }
-  return str;
-}
-
-export function downloadCSV(data) {
-  data = _deduplicateData(data);
-  const rows = [_exportHeaders, ...data.map(_rowToArray)];
-
-  const csvContent = rows
-    .map((r, rowIndex) =>
-      r
-        .map((cell) => {
-          let str = rowIndex > 0 ? _sanitizeCsvCell(cell) : String(cell || "");
-          str = str.replace(/"/g, '""');
-          return `"${str}"`;
-        })
-        .join(",")
-    )
-    .join("\r\n");
-
-  const blob = new Blob(["\uFEFF" + csvContent], {
-    type: "text/csv;charset=utf-8;",
-  });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `autoazubi_leads_${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 export function downloadExcel(data) {
