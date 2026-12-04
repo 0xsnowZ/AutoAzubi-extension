@@ -2,7 +2,7 @@
  * extractors.js — JSON-LD & DOM metadata extractors for company name, address, phone, and website.
  */
 import { PersistentLRUCache } from "./cache.js";
-import { parseHtml } from "./dom.js";
+import { decodeHtmlEntities, parseHtml } from "./dom.js";
 
 export const companyProfileWebsiteCache = new PersistentLRUCache({
   storageKey: "companyProfileWebsiteCache",
@@ -209,8 +209,14 @@ export function extractAddressFromDoc(doc) {
 
 export function extractPhoneFromHtml(html) {
   if (!html) return "";
-  const telMatch = html.match(/href=["']tel:([^"'?\s]+)/i);
-  if (telMatch) return telMatch[1].trim();
+  for (const m of html.matchAll(/href=["']tel:([^"'?<>]+)/gi)) {
+    const candidate = decodeHtmlEntities(m[1]).replace(/\s+/g, " ").trim();
+    if (!candidate || /^(?:null|undefined|none|n\/a|-+)$/i.test(candidate)) continue;
+    const digits = candidate.replace(/\D/g, "");
+    if (digits.length >= 6) {
+      return candidate;
+    }
+  }
   return "";
 }
 
@@ -225,13 +231,21 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
     "bit.ly", "lnkd.in", "t.co",
     "cookiebot.com", "usercentrics.eu", "consentmanager.net", "onetrust.com",
     "trustpilot.com", "provenexpert.com", "fonts.googleapis.com", "w3.org", "schema.org", "creativecommons.org",
-    "arbeitsagentur.de", "ausbildung.de", "aubi-plus.de", "azubi.de",
-    "dasoertliche.de", "stepstone.de", "indeed.com", "stellenanzeigen.de",
+    "arbeitsagentur.de", "ausbildung.de", "aubi-plus.de", "azubi.de", "meinpraktikum.de",
+    "praktikum.de", "praktikum.info", "azubiyo.de", "schuelerkarriere.de", "einstieg.com",
+    "planet-beruf.de", "jobware.de", "kimeta.de", "monster.de", "heyjobs.co",
+    "dasoertliche.de", "stepstone.de", "indeed.com", "indeed.de", "stellenanzeigen.de",
+    "talent.com", "jooble.org", "adzuna.de",
   ];
 
   function normalizeCandidateUrl(urlStr) {
     if (!urlStr || typeof urlStr !== "string") return "";
     let trimmed = urlStr.trim();
+    const openCount = (trimmed.match(/\(/g) || []).length;
+    const closeCount = (trimmed.match(/\)/g) || []).length;
+    if (closeCount > openCount) {
+      trimmed = trimmed.replace(/\)+$/, "");
+    }
     if (!/^https?:\/\//i.test(trimmed)) {
       trimmed = "https://" + trimmed.replace(/^\/\//, "");
     }
@@ -367,7 +381,12 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
   }
 
   for (const a of anchors) {
+    if (typeof a.closest === "function" && a.closest("header, nav, footer")) continue;
     const href = a.getAttribute("href") || "";
+    const text = (a.textContent || "").toLowerCase();
+    if (/(?:hinweisdsgvo|datenschutz|privacy-policy|cookie-richtlinie)/i.test(href) || /datenschutz|privacy/i.test(text)) {
+      continue;
+    }
     if (isValidCompanyUrl(href)) return cleanUrl(href);
   }
 

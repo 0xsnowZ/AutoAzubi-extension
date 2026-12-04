@@ -220,6 +220,11 @@ test("Utils - extractEmailFromHtml handles data-email words safely and filters p
     extractEmailFromHtml('<footer>service@ausbildung.de</footer>', "ausbildung.de"),
     ""
   );
+  assert.equal(
+    extractEmailFromHtml('<a href="mailto:info@ausbildung.de">Mail</a><a href="mailto:kontakt@meinpraktikum.de">MP</a>'),
+    "",
+    "Portal noise domains must be rejected even when currentHost is omitted (e.g. deep crawl)"
+  );
 });
 
 test("Utils - BaseScraper clears/rebuilds _seenEmails on start and includes tabId in broadcasts", async () => {

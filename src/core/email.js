@@ -77,6 +77,15 @@ export function selectBestEmail(candidates) {
   return bestEmail;
 }
 
+const PORTAL_NOISE_DOMAINS = [
+  "arbeitsagentur.de",
+  "ausbildung.de",
+  "aubi-plus.de",
+  "azubi.de",
+  "dasoertliche.de",
+  "meinpraktikum.de",
+];
+
 function normalizeAndFilterCandidate(rawCandidate, currentHost = "") {
   if (!rawCandidate) return "";
   let email = rawCandidate.trim();
@@ -96,6 +105,7 @@ function normalizeAndFilterCandidate(rawCandidate, currentHost = "") {
   if (/^(?:noreply|no-reply|mailer-daemon)@/i.test(email)) return "";
   const domain = email.split("@")[1] || "";
   if (/(?:example\.(?:com|org|net|de)|sentry\.io|wixpress\.com|schema\.org)$/i.test(domain)) return "";
+  if (PORTAL_NOISE_DOMAINS.some((d) => domain === d || domain.endsWith("." + d))) return "";
   const cleanHost = (currentHost || "").replace(/^www\./i, "").toLowerCase();
   if (cleanHost && (domain === cleanHost || domain.endsWith("." + cleanHost))) return "";
   return email;

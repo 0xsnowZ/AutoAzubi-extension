@@ -363,11 +363,33 @@ test("Regressions - email decoding, website query preservation, GMaps multi-word
   // 2. extractWebsiteFromDoc preserves non-tracking query params & skips Cookiebot banner links
   const parsedDoc = parseHTML(`
     <html><body>
+      <header><a href="https://www.meinpraktikum.de">MeinPraktikum</a></header>
       <a href="https://consent.cookiebot.com/privacy?utm_source=portal">Cookie</a>
+      <a href="https://www.uni-goettingen.de/hinweisdsgvo)">Datenschutz</a>
       <a href="https://www.kmu-betrieb.de/?id=42&utm_campaign=azubi">Zur Website</a>
+      <footer><a href="https://www.meinpraktikum.de/impressum">Footer</a></footer>
     </body></html>
   `);
   assert.equal(extractWebsiteFromDoc(parsedDoc.document, "ausbildung.de"), "https://www.kmu-betrieb.de/?id=42");
+
+  // 2b. extractWebsiteFromDoc skips meinpraktikum/header/footer/hinweisdsgvo and strips unbalanced trailing ')'
+  const fallbackOnlyDoc = parseHTML(`
+    <html><body>
+      <nav><a href="https://www.meinpraktikum.de">Portal</a></nav>
+      <main>
+        <a href="https://www.firma-demo.de/hinweisdsgvo">Datenschutz</a>
+        <a href="https://www.firma-demo.de/karriere)">Bewerben</a>
+      </main>
+    </body></html>
+  `);
+  assert.equal(extractWebsiteFromDoc(fallbackOnlyDoc.document, "ausbildung.de"), "https://www.firma-demo.de/karriere");
+
+  // 2c. extractPhoneFromHtml skips tel:null / bare +49 / short codes and preserves spaced numbers
+  assert.equal(
+    extractPhoneFromHtml('<a href="tel:null">Call</a><a href="tel:+49">Prefix</a><a href="tel:+49 89 123456">Phone</a>'),
+    "+49 89 123456"
+  );
+  assert.equal(extractPhoneFromHtml('<a href="tel:089">Area</a><a href="tel:null">Null</a>'), "");
 
   // 3. GMaps multi-word city prefix parsing & skipping rating spans in DOM cards
   const gmaps = new GMapsScraper();

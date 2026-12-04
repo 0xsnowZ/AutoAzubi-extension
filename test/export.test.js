@@ -55,6 +55,23 @@ test("Export - _splitAddress parses German addresses correctly", () => {
   assert.equal(chPrefixed.street, "");
   assert.equal(chPrefixed.plz, "8005");
   assert.equal(chPrefixed.city, "Zürich");
+
+  // Comma-separated PLZ, City; trailing PLZ; and Street, City without PLZ
+  assert.deepEqual(_splitAddress("76532, Baden-Baden"), {
+    street: "",
+    plz: "76532",
+    city: "Baden-Baden",
+  });
+  assert.deepEqual(_splitAddress("Dreieich Plaza 1b, 63303"), {
+    street: "Dreieich Plaza 1b",
+    plz: "63303",
+    city: "",
+  });
+  assert.deepEqual(_splitAddress("Odenkirchener Straße 201, Mönchengladbach"), {
+    street: "Odenkirchener Straße 201",
+    plz: "",
+    city: "Mönchengladbach",
+  });
 });
 
 test("Export - _cleanPhone strips prefixes and suffixes", () => {

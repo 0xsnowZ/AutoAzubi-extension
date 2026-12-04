@@ -27,17 +27,28 @@ export function _splitAddress(raw) {
       city: noComma[3].trim(),
     };
   }
-  const plzOnly = addr.match(/^(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5})\s+([^\d,].+)$/i);
+  const plzOnly = addr.match(/^(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5})(?:,\s*|\s+)([^\d,].+)$/i);
   if (plzOnly) {
     return { street: "", plz: plzOnly[1], city: plzOnly[2].trim() };
   }
-  const hasStreetMarker = /\b(str|str\.|straße|strasse|weg|allee|platz|gasse|ring|damm|ufer|chaussee|zeile|hof|markt)\b/i.test(
-    addr
-  );
+  const trailingPlz = addr.match(/^(.+?),\s*(?:(?:D|DE|A|AT|CH)[-\s]?)?(\d{4,5})$/i);
+  if (trailingPlz) {
+    return { street: trailingPlz[1].trim(), plz: trailingPlz[2], city: "" };
+  }
+  const hasStreetMarker = (s) =>
+    /\b(str|str\.|straße|strasse|weg|allee|platz|gasse|ring|damm|ufer|chaussee|zeile|hof|markt)\b/i.test(s);
+  const commaTwoParts = addr.match(/^(.+?),\s*([^\d,]{2,})$/);
+  if (commaTwoParts) {
+    const left = commaTwoParts[1].trim();
+    const right = commaTwoParts[2].trim();
+    if ((hasStreetMarker(left) || /\d/.test(left)) && !/\b(remote|deutschlandweit|bundesweit|homeoffice)\b/i.test(right)) {
+      return { street: left, plz: "", city: right };
+    }
+  }
   const isSpecialLocation = /\b(remote|deutschlandweit|bundesweit|homeoffice|standort|nach vereinbarung)\b|\//i.test(
     addr
   );
-  if (!/\d/.test(addr) && !hasStreetMarker && !isSpecialLocation && addr.length > 0) {
+  if (!/\d/.test(addr) && !hasStreetMarker(addr) && !isSpecialLocation && addr.length > 0) {
     return { street: "", plz: "", city: addr };
   }
   return { street: addr, plz: "", city: "" };
