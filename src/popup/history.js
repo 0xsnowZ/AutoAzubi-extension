@@ -208,7 +208,7 @@ export const PopupHistory = {
     }
 
     if (portalDistBarEl) {
-      portalDistBarEl.innerHTML = "";
+      portalDistBarEl.replaceChildren();
       if (totalLeads === 0 || portalEntries.length === 0) {
         const emptySeg = document.createElement("div");
         emptySeg.className = "portal-dist-segment portal-dist-segment--empty";
@@ -231,7 +231,7 @@ export const PopupHistory = {
     }
 
     if (portalDistLegendEl) {
-      portalDistLegendEl.innerHTML = "";
+      portalDistLegendEl.replaceChildren();
       if (totalLeads === 0 || portalEntries.length === 0) {
         const emptyMsg = document.createElement("div");
         emptyMsg.className = "portal-dist-empty";

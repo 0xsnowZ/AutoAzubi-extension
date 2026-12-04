@@ -1,3 +1,4 @@
+import { createSvgIcon } from "../core/dom.js";
 import { showToast } from "./toast.js";
 
 function insertGlobalBanner(banner) {
@@ -27,30 +28,47 @@ export function showResumeBanner({ leadCount, portalName = "", strings = {} }) {
 
   const dismissLabel = strings["dismissBtn"] || "Dismiss";
 
-  banner.innerHTML = `
-    <div class="resume-banner-icon">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="12" cy="12" r="10"></circle>
-        <polyline points="12 6 12 12 16 14"></polyline>
-      </svg>
-    </div>
-    <div class="resume-banner-text">
-      <strong class="resume-banner-title-el"></strong>
-      <span class="resume-banner-desc-el"></span>
-    </div>
-    <button type="button" class="resume-banner-dismiss" id="resume-banner-dismiss" title="" aria-label="">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-      </svg>
-    </button>
-  `;
+  const iconDiv = document.createElement("div");
+  iconDiv.className = "resume-banner-icon";
+  iconDiv.appendChild(
+    createSvgIcon({
+      width: 18,
+      height: 18,
+      children: [
+        ["circle", { cx: 12, cy: 12, r: 10 }],
+        ["polyline", { points: "12 6 12 12 16 14" }],
+      ],
+    })
+  );
 
-  banner.querySelector(".resume-banner-title-el").textContent = strings["resumeBannerTitle"] || "Previous Session Interrupted";
-  banner.querySelector(".resume-banner-desc-el").textContent = descText;
-  const dismissBtn = banner.querySelector(".resume-banner-dismiss");
+  const textDiv = document.createElement("div");
+  textDiv.className = "resume-banner-text";
+  const titleEl = document.createElement("strong");
+  titleEl.className = "resume-banner-title-el";
+  titleEl.textContent = strings["resumeBannerTitle"] || "Previous Session Interrupted";
+  const descEl = document.createElement("span");
+  descEl.className = "resume-banner-desc-el";
+  descEl.textContent = descText;
+  textDiv.append(titleEl, descEl);
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.className = "resume-banner-dismiss";
+  dismissBtn.id = "resume-banner-dismiss";
   dismissBtn.title = dismissLabel;
   dismissBtn.setAttribute("aria-label", dismissLabel);
+  dismissBtn.appendChild(
+    createSvgIcon({
+      width: 14,
+      height: 14,
+      children: [
+        ["line", { x1: 18, y1: 6, x2: 6, y2: 18 }],
+        ["line", { x1: 6, y1: 6, x2: 18, y2: 18 }],
+      ],
+    })
+  );
+
+  banner.append(iconDiv, textDiv, dismissBtn);
 
   insertGlobalBanner(banner);
 
@@ -74,43 +92,89 @@ export function showConflictBanner({ otherTabId, portalName = "", strings = {}, 
   ).replace("{portal}", portal);
   const dismissLabel = strings["dismissBtn"] || "Dismiss";
 
-  banner.innerHTML = `
-    <div class="resume-banner-icon">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-        <line x1="12" y1="9" x2="12" y2="13"></line>
-        <line x1="12" y1="17" x2="12.01" y2="17"></line>
-      </svg>
-    </div>
-    <div class="resume-banner-text">
-      <strong class="conflict-banner-title-el"></strong>
-      <span class="conflict-banner-desc-el"></span>
-      <div class="conflict-banner-actions">
-        <button type="button" class="conflict-btn-switch" id="conflict-switch-btn">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>
-          <span class="conflict-switch-label-el"></span>
-        </button>
-        <button type="button" class="conflict-btn-stop" id="conflict-stop-btn">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>
-          <span class="conflict-stop-label-el"></span>
-        </button>
-      </div>
-    </div>
-    <button type="button" class="resume-banner-dismiss" id="conflict-banner-dismiss" title="" aria-label="">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <line x1="18" y1="6" x2="6" y2="18"></line>
-        <line x1="6" y1="6" x2="18" y2="18"></line>
-      </svg>
-    </button>
-  `;
+  const iconDiv = document.createElement("div");
+  iconDiv.className = "resume-banner-icon";
+  iconDiv.appendChild(
+    createSvgIcon({
+      width: 18,
+      height: 18,
+      children: [
+        ["path", { d: "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" }],
+        ["line", { x1: 12, y1: 9, x2: 12, y2: 13 }],
+        ["line", { x1: 12, y1: 17, x2: 12.01, y2: 17 }],
+      ],
+    })
+  );
 
-  banner.querySelector(".conflict-banner-title-el").textContent = strings["conflictBannerTitle"] || "Extraction in Progress";
-  banner.querySelector(".conflict-banner-desc-el").textContent = descText;
-  banner.querySelector(".conflict-switch-label-el").textContent = strings["conflictSwitchBtn"] || "Switch to Tab";
-  banner.querySelector(".conflict-stop-label-el").textContent = strings["conflictStopBtn"] || "Stop Session";
-  const dismissBtn = banner.querySelector(".resume-banner-dismiss");
+  const textDiv = document.createElement("div");
+  textDiv.className = "resume-banner-text";
+  const titleEl = document.createElement("strong");
+  titleEl.className = "conflict-banner-title-el";
+  titleEl.textContent = strings["conflictBannerTitle"] || "Extraction in Progress";
+  const descEl = document.createElement("span");
+  descEl.className = "conflict-banner-desc-el";
+  descEl.textContent = descText;
+
+  const actionsDiv = document.createElement("div");
+  actionsDiv.className = "conflict-banner-actions";
+
+  const switchBtn = document.createElement("button");
+  switchBtn.type = "button";
+  switchBtn.className = "conflict-btn-switch";
+  switchBtn.id = "conflict-switch-btn";
+  switchBtn.appendChild(
+    createSvgIcon({
+      width: 12,
+      height: 12,
+      children: [
+        ["path", { d: "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" }],
+        ["polyline", { points: "15 3 21 3 21 9" }],
+        ["line", { x1: 10, y1: 14, x2: 21, y2: 3 }],
+      ],
+    })
+  );
+  const switchLabel = document.createElement("span");
+  switchLabel.className = "conflict-switch-label-el";
+  switchLabel.textContent = strings["conflictSwitchBtn"] || "Switch to Tab";
+  switchBtn.appendChild(switchLabel);
+
+  const stopBtn = document.createElement("button");
+  stopBtn.type = "button";
+  stopBtn.className = "conflict-btn-stop";
+  stopBtn.id = "conflict-stop-btn";
+  stopBtn.appendChild(
+    createSvgIcon({
+      width: 12,
+      height: 12,
+      children: [["rect", { x: 3, y: 3, width: 18, height: 18, rx: 2, ry: 2 }]],
+    })
+  );
+  const stopLabel = document.createElement("span");
+  stopLabel.className = "conflict-stop-label-el";
+  stopLabel.textContent = strings["conflictStopBtn"] || "Stop Session";
+  stopBtn.appendChild(stopLabel);
+
+  actionsDiv.append(switchBtn, stopBtn);
+  textDiv.append(titleEl, descEl, actionsDiv);
+
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button";
+  dismissBtn.className = "resume-banner-dismiss";
+  dismissBtn.id = "conflict-banner-dismiss";
   dismissBtn.title = dismissLabel;
   dismissBtn.setAttribute("aria-label", dismissLabel);
+  dismissBtn.appendChild(
+    createSvgIcon({
+      width: 14,
+      height: 14,
+      children: [
+        ["line", { x1: 18, y1: 6, x2: 6, y2: 18 }],
+        ["line", { x1: 6, y1: 6, x2: 18, y2: 18 }],
+      ],
+    })
+  );
+
+  banner.append(iconDiv, textDiv, dismissBtn);
 
   insertGlobalBanner(banner);
 

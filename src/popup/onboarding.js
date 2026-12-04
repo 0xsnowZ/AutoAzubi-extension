@@ -112,21 +112,33 @@ export const PopupOnboarding = {
         targetEl.classList.add("onboarding-highlight");
 
         const isLast = idx === steps.length - 1;
-        tooltip.innerHTML = `
-          <div class="onboarding-step-indicator">${idx + 1} / ${steps.length}</div>
-          <h3 class="onboarding-title"></h3>
-          <p class="onboarding-desc"></p>
-          <div class="onboarding-actions">
-            <button type="button" class="onboarding-skip" id="onboarding-skip"></button>
-            <button type="button" class="onboarding-next" id="onboarding-next"></button>
-          </div>
-        `;
-        tooltip.querySelector(".onboarding-title").textContent = step.title;
-        tooltip.querySelector(".onboarding-desc").textContent = step.desc;
-        const skipBtn = document.getElementById("onboarding-skip");
-        const nextBtn = document.getElementById("onboarding-next");
+        const indicator = document.createElement("div");
+        indicator.className = "onboarding-step-indicator";
+        indicator.textContent = `${idx + 1} / ${steps.length}`;
+
+        const titleEl = document.createElement("h3");
+        titleEl.className = "onboarding-title";
+        titleEl.textContent = step.title;
+
+        const descEl = document.createElement("p");
+        descEl.className = "onboarding-desc";
+        descEl.textContent = step.desc;
+
+        const actionsDiv = document.createElement("div");
+        actionsDiv.className = "onboarding-actions";
+        const skipBtn = document.createElement("button");
+        skipBtn.type = "button";
+        skipBtn.className = "onboarding-skip";
+        skipBtn.id = "onboarding-skip";
         skipBtn.textContent = getStr("onboardingSkip", "Skip");
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button";
+        nextBtn.className = "onboarding-next";
+        nextBtn.id = "onboarding-next";
         nextBtn.textContent = isLast ? getStr("onboardingGotIt", "Got it!") : getStr("onboardingNext", "Next →");
+        actionsDiv.append(skipBtn, nextBtn);
+
+        tooltip.replaceChildren(indicator, titleEl, descEl, actionsDiv);
 
         targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
 

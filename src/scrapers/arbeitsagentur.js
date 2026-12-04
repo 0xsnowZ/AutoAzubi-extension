@@ -1,5 +1,5 @@
 import { BaseScraper } from "../core/base_scraper.js";
-import { decodeHtmlEntities, sleep, waitForElement } from "../core/dom.js";
+import { createSvgIcon, decodeHtmlEntities, sleep, waitForElement } from "../core/dom.js";
 import { extractEmailFromHtml, isValidEmail } from "../core/email.js";
 import { playAudioSafely, safeSendMessage, sleepWithThrottle } from "../core/messaging.js";
 import { StorageHelper } from "../core/storage.js";
@@ -144,22 +144,37 @@ export class ArbeitsagenturScraper extends BaseScraper {
         overflow: hidden;
       `;
 
-      notice.innerHTML = `
-        <div style="display:flex;align-items:center;gap:14px;padding:20px 20px 0;">
-          <div style="width:44px;height:44px;border-radius:50%;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.25);display:flex;align-items:center;justify-content:center;color:#f59e0b;">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-            </svg>
-          </div>
-          <h3 style="margin:0;font-size:16px;font-weight:700;color:#f8fafc;">Captcha Detected</h3>
-        </div>
-        <div style="padding:10px 20px 20px 78px;">
-          <p style="margin:0;font-size:13px;color:#94a3b8;line-height:1.5;">A captcha has appeared. Please solve it manually to continue scraping.</p>
-          <div style="display:inline-flex;align-items:center;gap:6px;margin-top:12px;padding:5px 10px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.15);border-radius:6px;font-size:11px;font-weight:600;color:#f59e0b;text-transform:uppercase;">
-            Waiting for solve
-          </div>
-        </div>
-      `;
+      const header = document.createElement("div");
+      header.style.cssText = "display:flex;align-items:center;gap:14px;padding:20px 20px 0;";
+
+      const iconWrap = document.createElement("div");
+      iconWrap.style.cssText =
+        "width:44px;height:44px;border-radius:50%;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.25);display:flex;align-items:center;justify-content:center;color:#f59e0b;";
+      iconWrap.appendChild(
+        createSvgIcon({
+          width: 22,
+          height: 22,
+          children: [["path", { d: "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" }]],
+        })
+      );
+
+      const title = document.createElement("h3");
+      title.style.cssText = "margin:0;font-size:16px;font-weight:700;color:#f8fafc;";
+      title.textContent = "Captcha Detected";
+      header.append(iconWrap, title);
+
+      const body = document.createElement("div");
+      body.style.cssText = "padding:10px 20px 20px 78px;";
+      const desc = document.createElement("p");
+      desc.style.cssText = "margin:0;font-size:13px;color:#94a3b8;line-height:1.5;";
+      desc.textContent = "A captcha has appeared. Please solve it manually to continue scraping.";
+      const badge = document.createElement("div");
+      badge.style.cssText =
+        "display:inline-flex;align-items:center;gap:6px;margin-top:12px;padding:5px 10px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.15);border-radius:6px;font-size:11px;font-weight:600;color:#f59e0b;text-transform:uppercase;";
+      badge.textContent = "Waiting for solve";
+      body.append(desc, badge);
+
+      notice.append(header, body);
       document.body.appendChild(notice);
 
       while (

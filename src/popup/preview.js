@@ -161,7 +161,7 @@ export function createPreviewController({
       }
       previewEmpty.classList.remove("hidden");
       previewTableWrap.classList.add("hidden");
-      previewTbody.innerHTML = "";
+      previewTbody.replaceChildren();
       if (previewFooterNote) previewFooterNote.classList.add("hidden");
       return;
     }

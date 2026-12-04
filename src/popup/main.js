@@ -292,6 +292,27 @@ export async function bindPopup() {
     return "en";
   }
 
+  function renderInlineBoldText(el, text) {
+    const parts = String(text || "").split(/(<strong>[\s\S]*?<\/strong>)/gi);
+    const nodes = [];
+    for (const part of parts) {
+      if (!part) continue;
+      const boldMatch = part.match(/^<strong>([\s\S]*?)<\/strong>$/i);
+      if (boldMatch) {
+        const strong = document.createElement("strong");
+        strong.textContent = boldMatch[1];
+        nodes.push(strong);
+      } else {
+        nodes.push(document.createTextNode(part));
+      }
+    }
+    if (typeof el.replaceChildren === "function") {
+      el.replaceChildren(...nodes);
+    } else {
+      el.textContent = nodes.map((n) => n.textContent).join("");
+    }
+  }
+
   function applyLanguage(lang) {
     if (!lang || !i18n[lang]) {
       lang = getDefaultBrowserLanguage();
@@ -318,7 +339,7 @@ export async function bindPopup() {
     document.querySelectorAll("[data-i18n-html]").forEach((el) => {
       const key = el.getAttribute("data-i18n-html");
       if (i18n[lang][key]) {
-        el.innerHTML = i18n[lang][key];
+        renderInlineBoldText(el, i18n[lang][key]);
       }
     });
 

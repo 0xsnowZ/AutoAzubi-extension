@@ -37,7 +37,11 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["captcha.mp3", "finished.mp3", "icons/*"],
+      "resources": ["captcha.mp3"],
+      "matches": ["*://*.arbeitsagentur.de/*"]
+    },
+    {
+      "resources": ["finished.mp3"],
       "matches": [
         "*://*.arbeitsagentur.de/*",
         "*://*.aubi-plus.de/*",

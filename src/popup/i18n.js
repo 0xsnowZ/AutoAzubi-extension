@@ -36,7 +36,7 @@ export const AutoAzubiI18n = {
     refreshPage: "Please refresh the page",
     openPortalFirst: "Please open a supported portal first (e.g. Arbeitsagentur, Ausbildung.de, or Google Maps).",
     waitingCaptcha: "Waiting for Captcha",
-    gmapsTitle: "Google Maps Extractor",
+    gmapsTitle: "Local Business Extractor",
     gmapsSearchBtn: "Search on Google Maps",
     modalTitle: "Clear Data",
     modalDesc:
@@ -187,7 +187,7 @@ export const AutoAzubiI18n = {
     refreshPage: "Bitte Seite neu laden",
     openPortalFirst: "Bitte öffnen Sie zuerst ein unterstütztes Portal (z.B. Arbeitsagentur, Ausbildung.de oder Google Maps).",
     waitingCaptcha: "Warte auf Captcha",
-    gmapsTitle: "Google Maps Extraktor",
+    gmapsTitle: "Lokaler Business-Extraktor",
     gmapsSearchBtn: "Auf Google Maps suchen",
     modalTitle: "Daten löschen",
     modalDesc:
@@ -338,7 +338,7 @@ export const AutoAzubiI18n = {
     refreshPage: "Veuillez actualiser la page",
     openPortalFirst: "Veuillez d'abord ouvrir un portail pris en charge (ex. Arbeitsagentur, Ausbildung.de ou Google Maps).",
     waitingCaptcha: "En attente du Captcha",
-    gmapsTitle: "Extracteur Google Maps",
+    gmapsTitle: "Extracteur d'entreprises locales",
     gmapsSearchBtn: "Rechercher sur Google Maps",
     modalTitle: "Effacer les données",
     modalDesc:
@@ -489,7 +489,7 @@ export const AutoAzubiI18n = {
     refreshPage: "يرجى تحديث الصفحة",
     openPortalFirst: "يرجى فتح بوابة تدريب مدعومة أولاً (مثل Arbeitsagentur أو Ausbildung.de أو خرائط Google).",
     waitingCaptcha: "في انتظار الكابتشا",
-    gmapsTitle: "مستخرج خرائط جوجل",
+    gmapsTitle: "مستخرج الشركات المحلية",
     gmapsSearchBtn: "البحث في خرائط جوجل",
     modalTitle: "مسح البيانات",
     modalDesc:

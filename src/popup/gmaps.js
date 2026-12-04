@@ -115,7 +115,7 @@ export const PopupGmaps = {
         return localizedHint ? localizedHint.toLowerCase().includes(query) : false;
       });
 
-      dropdownEl.innerHTML = "";
+      dropdownEl.replaceChildren();
       selectedIndex = -1;
 
       if (matches.length === 0) {
@@ -252,7 +252,7 @@ export const PopupGmaps = {
       }
       if (!queueListEl) return;
 
-      queueListEl.innerHTML = "";
+      queueListEl.replaceChildren();
       if (queueItems.length === 0) {
         queueListEl.classList.add("hidden");
         return;
