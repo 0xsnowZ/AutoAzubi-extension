@@ -84,3 +84,4 @@ Requested **only** when the user explicitly toggles **Deep Email Lookup** ON. Be
   2. `docs/assets/screenshots/02-ausbildung-extraction.png`
   3. `docs/assets/screenshots/03-maps-directory-extraction.png`
   4. `docs/assets/screenshots/04-popup-light-dark.png`
+  5. `docs/assets/screenshots/05-excel-export.png`
