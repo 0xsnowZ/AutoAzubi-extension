@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   POPUP_STORAGE_KEYS,
+  detectPortalFromUrl,
   isUrlValid,
   resolveDeepEmailSetting,
   resolveRestoredCount,
@@ -74,9 +75,15 @@ test("Popup - resolveStartupState detects same-tab active, cross-tab conflict, a
 test("Popup - isUrlValid matches supported portals and rejects unsupported pages", () => {
   assert.equal(isUrlValid("https://www.arbeitsagentur.de/jobsuche"), true);
   assert.equal(isUrlValid("https://www.google.de/maps/search/IT"), true);
+  assert.equal(isUrlValid("https://maps.google.de/"), true);
   assert.equal(isUrlValid("https://www.dasoertliche.de/"), true);
   assert.equal(isUrlValid("https://example.com"), false);
+  assert.equal(isUrlValid("https://www.google.fr/maps/search/IT"), false);
+  assert.equal(isUrlValid("https://evil.com/arbeitsagentur.de"), false);
+  assert.equal(isUrlValid("https://example.com/?q=google.de/maps"), false);
   assert.equal(isUrlValid(""), false);
+  assert.equal(detectPortalFromUrl("https://www.ausbildung.de/suche/")?.label, "Ausbildung.de");
+  assert.equal(detectPortalFromUrl("https://www.google.com/maps/place/Demo")?.script, "dist/gmaps_script.js");
 });
 
 test("Popup - bindPopup completes init cleanly and wires all 4 portal buttons", async () => {
@@ -116,6 +123,7 @@ test("Popup - bindPopup completes init cleanly and wires all 4 portal buttons", 
       addEventListener: (ev, fn) => {
         (listeners[ev] = listeners[ev] || []).push(fn);
       },
+      removeEventListener: () => {},
       dispatchEvent: (ev) => {
         (listeners[ev.type] || []).forEach((fn) => fn(ev));
       },
@@ -202,4 +210,158 @@ test("Popup - bindPopup completes init cleanly and wires all 4 portal buttons", 
     "https://www.aubi-plus.de/",
     "https://www.azubi.de/ausbildungsplatz",
   ]);
+});
+
+test("Popup - reset clears storage from non-portal tab and syncs deep-lookup checkboxes", async () => {
+  function makeEl(id = "") {
+    const listeners = {};
+    const classSet = new Set();
+    return {
+      id,
+      style: {},
+      dataset: {},
+      value: "50",
+      innerText: "",
+      textContent: "",
+      innerHTML: "",
+      checked: false,
+      disabled: false,
+      open: false,
+      children: [],
+      classList: {
+        add: (...c) => c.forEach((x) => classSet.add(x)),
+        remove: (...c) => c.forEach((x) => classSet.delete(x)),
+        toggle: (c, f) =>
+          f === undefined
+            ? classSet.has(c)
+              ? classSet.delete(c)
+              : classSet.add(c)
+            : f
+              ? classSet.add(c)
+              : classSet.delete(c),
+        contains: (c) => classSet.has(c),
+      },
+      className: "",
+      setAttribute: () => {},
+      getAttribute: () => "",
+      hasAttribute: () => false,
+      removeAttribute: () => {},
+      addEventListener: (ev, fn) => {
+        (listeners[ev] = listeners[ev] || []).push(fn);
+      },
+      removeEventListener: () => {},
+      dispatchEvent: (ev) => {
+        (listeners[ev.type] || []).forEach((fn) => fn(ev));
+      },
+      click: () => {
+        (listeners.click || []).forEach((fn) => fn({ target: null }));
+      },
+      querySelector: () => makeEl(),
+      querySelectorAll: () => [],
+      appendChild: () => {},
+      append: () => {},
+      replaceChildren: () => {},
+      closest: () => null,
+      remove: () => {},
+      focus: () => {},
+      parentElement: { querySelector: () => makeEl() },
+      parentNode: { insertBefore: () => {} },
+    };
+  }
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) elements.set(id, makeEl(id));
+    return elements.get(id);
+  };
+
+  const store = {
+    onboardingDone: true,
+    scrapedData: [{ company: "Old Co", email: "old@test.de", source: "Ausbildung.de" }],
+    lastDisplayCount: 1,
+    ausbildungScrapingSession: { page: 2 },
+    isScraping: false,
+  };
+  let permRequests = 0;
+
+  const prevRaf = global.requestAnimationFrame;
+  global.requestAnimationFrame = () => {};
+  global.window = { matchMedia: () => ({ matches: false }), close: () => {} };
+  Object.defineProperty(global, "navigator", { value: { language: "en-US" }, configurable: true });
+  global.document = {
+    body: makeEl("body"),
+    head: makeEl("head"),
+    documentElement: makeEl("html"),
+    getElementById: (id) => getEl(id),
+    querySelector: () => makeEl(),
+    querySelectorAll: () => [],
+    createElement: () => makeEl(),
+    createDocumentFragment: () => makeEl(),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  global.chrome = {
+    tabs: {
+      query: async () => [{ id: 1, url: "https://example.com" }],
+      sendMessage: () => {},
+    },
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res = {};
+          list.forEach((k) => { res[k] = store[k]; });
+          if (cb) cb(res);
+          return Promise.resolve(res);
+        },
+        set: (obj, cb) => {
+          Object.assign(store, obj);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete store[k]);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+      },
+    },
+    permissions: {
+      contains: (perms, cb) => cb(false),
+      request: (perms, cb) => {
+        permRequests++;
+        cb(true);
+      },
+    },
+    runtime: {
+      onMessage: { addListener: () => {} },
+      sendMessage: () => {},
+      lastError: null,
+    },
+  };
+
+  try {
+    await bindPopup();
+
+    // Trigger Reset from unrelated tab (example.com) and confirm modal
+    getEl("reset-btn").click();
+    getEl("modalConfirm").onclick();
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.deepEqual(store.scrapedData, []);
+    assert.equal(store.lastDisplayCount, 0);
+    assert.equal(store.ausbildungScrapingSession, undefined);
+    assert.notEqual(getEl("status-text").className, "status-value status-error");
+
+    // Toggle GMaps deep lookup -> requests permissions and syncs Settings checkbox
+    const gmapsToggle = getEl("gmaps-deep-lookup");
+    const settingsToggle = getEl("deep-email-lookup");
+    gmapsToggle.checked = true;
+    gmapsToggle.dispatchEvent({ type: "change" });
+    assert.equal(permRequests, 1);
+    assert.equal(settingsToggle.checked, true);
+    assert.equal(store.deepEmailLookup, true);
+  } finally {
+    global.requestAnimationFrame = prevRaf;
+  }
 });

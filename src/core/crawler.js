@@ -45,11 +45,16 @@ export async function fetchWithRetry(url, options = {}, retries = 2, baseDelayMs
   }
 }
 
-export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidatesOut = null) {
+export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidatesOut = null, metaOut = null) {
   if (!websiteUrl) return "";
   if (signal && signal.aborted) return "";
 
   const discoveredCandidates = Array.isArray(candidatesOut) ? candidatesOut : [];
+  const markCleanFetch = (resp) => {
+    if (metaOut && resp && resp.success) {
+      metaOut.hadCleanFetch = true;
+    }
+  };
   const considerEmail = (email, sourceUrl) => {
     if (!email) return false;
     discoveredCandidates.push(email);
@@ -76,6 +81,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidates
       action: "fetch_text_utf8",
       url: homeUrl,
     });
+    markCleanFetch(homeResp);
 
     if (homeResp && homeResp.success && homeResp.text) {
       const homeEmail = extractEmailFromHtml(homeResp.text);
@@ -146,6 +152,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidates
         action: "fetch_text_utf8",
         url: contactUrl,
       });
+      markCleanFetch(resp);
       if (resp && resp.success && resp.text) {
         const email = extractEmailFromHtml(resp.text);
         if (considerEmail(email, contactUrl)) {
@@ -160,6 +167,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidates
         action: "fetch_text_utf8",
         url: origin + "/",
       });
+      markCleanFetch(originResp);
       if (originResp && originResp.success && originResp.text) {
         const originEmail = extractEmailFromHtml(originResp.text);
         if (considerEmail(originEmail, origin + "/")) {
@@ -194,6 +202,7 @@ export async function crawlWebsiteForEmail(websiteUrl, signal = null, candidates
         action: "fetch_text_utf8",
         url: contactUrl,
       });
+      markCleanFetch(resp);
       if (resp && resp.success && resp.text) {
         const email = extractEmailFromHtml(resp.text);
         if (considerEmail(email, contactUrl)) {
@@ -230,6 +239,7 @@ export async function crawlWebsiteForEmailWithTimeout(websiteUrl, timeoutMs = 50
     const crawlPromise = (async () => {
       const controller = new AbortController();
       const discoveredCandidates = [];
+      const crawlMeta = { hadCleanFetch: false };
       let timedOut = false;
       let timeoutId;
       const timeoutPromise = new Promise((resolve) => {
@@ -242,13 +252,13 @@ export async function crawlWebsiteForEmailWithTimeout(websiteUrl, timeoutMs = 50
 
       try {
         const email = await Promise.race([
-          crawlWebsiteForEmail(normalized, controller.signal, discoveredCandidates),
+          crawlWebsiteForEmail(normalized, controller.signal, discoveredCandidates, crawlMeta),
           timeoutPromise,
         ]);
         clearTimeout(timeoutId);
         const finalEmail = email || selectBestEmail(discoveredCandidates);
-        // Only write negative cache when the crawl finished cleanly without timing out
-        if (finalEmail || !timedOut) {
+        // Only write negative cache when at least one page loaded cleanly and the crawl didn't time out
+        if (finalEmail || (!timedOut && crawlMeta.hadCleanFetch)) {
           await crawledDomains.setAsync(domain, finalEmail || "");
         }
         return finalEmail || "";

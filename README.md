@@ -159,7 +159,7 @@
 
 | Control | Description |
 | --- | --- |
-| **Start Extraction** | Begin scraping up to the configured extraction limit |
+| **Start Extraction** | Begin scraping up to the configured per-run extraction limit (new leads in this run) |
 | **Count Offers** | Count total available results on the current page |
 | **Pause** | Pause after the current item — resume from the exact position |
 | **Resume** | Continue scraping from where it was paused |
@@ -182,8 +182,8 @@ Exported workbooks are named `autoazubi_leads_YYYY-MM-DD.xlsx` (sheet: `AutoAzub
 | D | Street | All portals |
 | E | PLZ | All portals |
 | F | City | All portals |
-| G | Ansprechpartner | Arbeitsagentur only |
-| H | Website / Listing URL | DasÖrtliche, Ausbildung.de, Azubi.de |
+| G | Contact Person | Arbeitsagentur, Aubi-Plus.de |
+| H | Website | Website or Listing URL (all portals) |
 | I | Telephone | DasÖrtliche, Aubi-Plus.de |
 | J | Source Portal | All portals |
 | K | Extracted Date | All portals |
@@ -201,7 +201,7 @@ Exported workbooks are named `autoazubi_leads_YYYY-MM-DD.xlsx` (sheet: `AutoAzub
 | **Captcha Sound** | Plays an audio alert every 4 seconds when a CAPTCHA is detected on Arbeitsagentur |
 | **Finish Sound** | Plays an audio alert when scraping completes |
 | **Auto-Export on Finish** | Automatically triggers Excel (.xlsx) download upon reaching target limit |
-| **Deep Email Lookup** | Discovers company websites and crawls Impressum/Kontakt pages for emails. Requests dynamic host permissions at runtime via `chrome.permissions.request()` |
+| **Deep Email Lookup** | Discovers company websites and crawls Impressum/Kontakt pages for emails (also used by Google Maps DOM fallback). Requests dynamic host permissions at runtime via `chrome.permissions.request()` |
 
 ---
 

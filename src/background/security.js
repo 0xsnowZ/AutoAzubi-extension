@@ -36,18 +36,25 @@ export function isForbiddenIpv4(ip) {
 }
 
 export function extractMappedIpv4(host) {
-  const mappedPrefix = /^(?:::|(?:0+:){1,5}:?)ffff:/i;
-  const dottedMatch = host.match(new RegExp(mappedPrefix.source + "(\\d+\\.\\d+\\.\\d+\\.\\d+)$", "i"));
-  if (dottedMatch) return dottedMatch[1];
-  const hexMatch = host.match(new RegExp(mappedPrefix.source + "([0-9a-f]{1,4}):([0-9a-f]{1,4})$", "i"));
-  if (hexMatch) {
-    const hi = parseInt(hexMatch[1], 16);
-    const lo = parseInt(hexMatch[2], 16);
-    return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+  const prefixes = [
+    /^(?:::|(?:0+:){1,5}:?)ffff:/i, // IPv4-mapped IPv6 (::ffff:0:0/96)
+    /^(?:::|(?:0+:){6}|(?:0+:){1,5}:)/i, // IPv4-compatible IPv6 (::/96)
+    /^64:ff9b:(?::|(?:0+:){4}|(?:0+:){1,3}:|1:(?:[0-9a-f]{1,4}:)*:)/i, // NAT64 (64:ff9b::/96 & 64:ff9b:1::/48)
+  ];
+  for (const prefix of prefixes) {
+    const dottedMatch = host.match(new RegExp(prefix.source + "(\\d+\\.\\d+\\.\\d+\\.\\d+)$", "i"));
+    if (dottedMatch) return dottedMatch[1];
+    const hexMatch = host.match(new RegExp(prefix.source + "([0-9a-f]{1,4}):([0-9a-f]{1,4})$", "i"));
+    if (hexMatch) {
+      const hi = parseInt(hexMatch[1], 16);
+      const lo = parseInt(hexMatch[2], 16);
+      return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+    }
   }
   return null;
 }
 
+// Note: JS URL validation runs pre-fetch and cannot prevent DNS-level SSRF (e.g., DNS rebinding or wildcard DNS).
 export function isForbiddenHost(hostname) {
   if (!hostname) return true;
   const host = hostname.replace(/^\[|\]$/g, "").split("%")[0].toLowerCase().trim();

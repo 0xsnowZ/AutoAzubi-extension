@@ -62,14 +62,8 @@ export class ArbeitsagenturScraper extends BaseScraper {
   }
 
   async countResults() {
-    console.log("[Arbeitsagentur] Applying filters before counting...");
-    await this.applyFilter();
-    this.filtersApplied = true;
-    await sleep(800);
-    await this.saveSession({}, false);
-
     const total = document.getElementById("suchergebnis-h1-anzeige");
-    const totalText = total ? total.innerText.replace(/[^0-9]/g, "") : "0";
+    const totalText = total ? (total.innerText || total.textContent || "").replace(/[^0-9]/g, "") : "0";
     return parseInt(totalText, 10) || 0;
   }
 

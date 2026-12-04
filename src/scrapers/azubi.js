@@ -243,7 +243,11 @@ export class AzubiScraper extends BaseScraper {
       }
     }
 
-    await this.finish();
+    await this.finish({
+      early: this.dryPageCount >= this.MAX_DRY_PAGES,
+      empty: this.emptyPageCount >= this.MAX_EMPTY_PAGES,
+      totalChecked: this.processedHits || this.processedLinks.size || this.portalCount,
+    });
   }
 }
 

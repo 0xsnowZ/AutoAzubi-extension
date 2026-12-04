@@ -238,6 +238,27 @@ test("Crawler - crawlWebsiteForEmailWithTimeout deduplicates concurrent requests
       undefined,
       "Aborted timeout without candidates must not poison negative cache"
     );
+
+    // Regression: failed fetch (permission denied / HTTP 503) must NOT write a 24h negative cache entry
+    global.chrome.runtime.sendMessage = async () => ({
+      success: false,
+      error: "Optional host permissions not granted. Enable Deep Email Lookup in settings.",
+    });
+    const permDeniedEmail = await crawlWebsiteForEmailWithTimeout("https://perm-retry-demo.de/", 200);
+    assert.equal(permDeniedEmail, "");
+    assert.equal(
+      crawledDomains.get("perm-retry-demo.de"),
+      undefined,
+      "Transient fetch failure or missing permissions must not poison negative cache"
+    );
+
+    // Subsequent retry once permissions/network succeed should actually crawl and cache result
+    global.chrome.runtime.sendMessage = async () => ({
+      success: true,
+      text: '<a href="mailto:azubi@perm-retry-demo.de">Azubi</a>',
+    });
+    const recoveredEmail = await crawlWebsiteForEmailWithTimeout("https://perm-retry-demo.de/", 200);
+    assert.equal(recoveredEmail, "azubi@perm-retry-demo.de");
   } finally {
     crawledDomains.clear();
     mock.restore();

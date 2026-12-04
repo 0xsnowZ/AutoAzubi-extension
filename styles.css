@@ -1217,7 +1217,8 @@ details.settings-section[open] summary .chevron {
 }
 
 /* Toggle switch */
-.setting-row input[type="checkbox"] {
+.setting-row input[type="checkbox"],
+.gmaps-deep-row input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
   width: 32px;
@@ -1234,7 +1235,8 @@ details.settings-section[open] summary .chevron {
   flex-shrink: 0;
 }
 
-.setting-row input[type="checkbox"]::after {
+.setting-row input[type="checkbox"]::after,
+.gmaps-deep-row input[type="checkbox"]::after {
   content: "";
   position: absolute;
   top: 2px;
@@ -1246,12 +1248,14 @@ details.settings-section[open] summary .chevron {
   transition: all 0.25s ease;
 }
 
-.setting-row input[type="checkbox"]:checked {
+.setting-row input[type="checkbox"]:checked,
+.gmaps-deep-row input[type="checkbox"]:checked {
   background: var(--accent);
   border-color: var(--accent);
 }
 
-.setting-row input[type="checkbox"]:checked::after {
+.setting-row input[type="checkbox"]:checked::after,
+.gmaps-deep-row input[type="checkbox"]:checked::after {
   transform: translateX(14px);
   background: #fff;
 }
@@ -1286,7 +1290,8 @@ details.settings-section[open] summary .chevron {
   /* Flexbox with space-between already works correctly in RTL — no row-reverse needed */
 }
 
-[dir="rtl"] .setting-row input[type="checkbox"]:checked::after {
+[dir="rtl"] .setting-row input[type="checkbox"]:checked::after,
+[dir="rtl"] .gmaps-deep-row input[type="checkbox"]:checked::after {
   transform: translateX(-14px);
 }
 
@@ -1737,6 +1742,10 @@ body[data-theme="dark"] .btn-gmaps-cta:hover:not(:disabled) {
   gap: 8px;
   padding-top: 2px;
   border-top: 1px solid var(--border);
+}
+
+.gmaps-deep-row {
+  padding-top: 6px;
 }
 
 .gmaps-limit-label {

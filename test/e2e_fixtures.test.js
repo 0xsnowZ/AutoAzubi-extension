@@ -213,6 +213,11 @@ test("E2E Fixture - AzubiScraper extracts job links and scrapes detail pages end
     assert.equal(scraper.scrapedData[1].company, "Wärme & Wasser Nord GmbH");
     assert.equal(scraper.scrapedData[1].email, "bewerbung@waerme-nord-test.de");
     assert.equal(scraper.scrapedData[1].address, "Hafenring 18, 28195 Bremen");
+
+    const finishMsg = env.sentMessages.find((m) => m.action === "finished");
+    assert.equal(finishMsg?.early, false);
+    assert.equal(finishMsg?.empty, false);
+    assert.equal(finishMsg?.totalChecked, 2);
   } finally {
     env.restore();
   }
@@ -250,8 +255,17 @@ test("E2E Fixture - ArbeitsagenturScraper iterates cards and triggers Deep Email
     const scraper = new ArbeitsagenturScraper();
     scraper.settings.deepEmailLookup = true;
 
+    let filterToggleClicks = 0;
+    const fakeFilterBtn = doc.createElement("button");
+    fakeFilterBtn.id = "filter-toggle";
+    fakeFilterBtn.addEventListener("click", () => {
+      filterToggleClicks++;
+    });
+    doc.body.appendChild(fakeFilterBtn);
+
     const total = await scraper.countResults();
     assert.equal(total, 2);
+    assert.equal(filterToggleClicks, 0, "countResults must not mutate live page filters on popup open");
 
     await scraper.start(2, true, 40);
 

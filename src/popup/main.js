@@ -9,8 +9,10 @@ import { showConflictBanner, showResumeBanner } from "./banners.js";
 import { createPreviewController, filterPreviewLeads, leadIdentityKey } from "./preview.js";
 import {
   POPUP_STORAGE_KEYS,
+  PORTAL_SESSION_KEYS,
   clampLimitWithTotal,
   computeProgressPercent,
+  detectPortalFromUrl,
   isUrlValid,
   resolveDeepEmailSetting,
   resolveRestoredCount,
@@ -70,6 +72,7 @@ export async function bindPopup() {
   const notifyFinishCheckbox = document.getElementById("notify-finish");
   const autoExportCheckbox = document.getElementById("auto-export");
   const deepEmailLookupCheckbox = document.getElementById("deep-email-lookup");
+  const gmapsDeepLookupCheckbox = document.getElementById("gmaps-deep-lookup");
   const initialBtns = document.getElementById("initial-btns");
   const ongoingBtns = document.getElementById("ongoing-btns");
   const headerLangSelect = document.getElementById("header-lang-select");
@@ -249,26 +252,12 @@ export async function bindPopup() {
   }
 
   function detectActivePortal(url) {
-    const map = [
-      { id: "arbeitsagentur-btn", label: "Arbeitsagentur", test: (u) => u.includes("arbeitsagentur.de") },
-      { id: "ausbildung-btn", label: "Ausbildung.de", test: (u) => u.includes("ausbildung.de") },
-      { id: "aubiplus-btn", label: "Aubi-Plus.de", test: (u) => u.includes("aubi-plus.de") },
-      { id: "azubi-btn", label: "Azubi.de", test: (u) => u.includes("azubi.de") },
-      {
-        id: null,
-        label: "Google Maps",
-        test: (u) => u.includes("google.com/maps") || u.includes("google.de/maps") || u.includes("dasoertliche.de"),
-      },
-    ];
-    let matched = null;
-    map.forEach(({ id, label, test }) => {
-      const btn = id ? document.getElementById(id) : null;
-      if (url && test(url)) {
-        if (btn) btn.classList.add("portal-active");
-        matched = label;
-      } else if (btn) {
-        btn.classList.remove("portal-active");
-      }
+    const portalIds = ["arbeitsagentur-btn", "ausbildung-btn", "aubiplus-btn", "azubi-btn"];
+    const portal = detectPortalFromUrl(url);
+    const matched = portal ? portal.label : null;
+    portalIds.forEach((id) => {
+      const btn = document.getElementById(id);
+      if (btn) btn.classList.toggle("portal-active", Boolean(portal && portal.id === id));
     });
     if (activeSiteBadge) {
       if (matched) {
@@ -544,7 +533,7 @@ export async function bindPopup() {
       notifyCaptcha: notifyCaptchaCheckbox.checked,
       notifyFinish: notifyFinishCheckbox.checked,
       autoExport: autoExportCheckbox ? autoExportCheckbox.checked : false,
-      deepEmailLookup: deepEmailLookupCheckbox ? deepEmailLookupCheckbox.checked : false,
+      deepEmailLookup: Boolean(deepEmailLookupCheckbox?.checked || gmapsDeepLookupCheckbox?.checked),
     };
   }
 
@@ -583,20 +572,8 @@ export async function bindPopup() {
             activityLog.classList.add("active");
           }
           try {
-            let scriptToInject = "dist/arbeitsagentur_script.js";
-            if (
-              currTab.url &&
-              ((currTab.url.includes("google.") && currTab.url.includes("map")) ||
-                currTab.url.includes("dasoertliche.de"))
-            ) {
-              scriptToInject = "dist/gmaps_script.js";
-            } else if (currTab.url && currTab.url.includes("ausbildung.de")) {
-              scriptToInject = "dist/ausbildung_script.js";
-            } else if (currTab.url && currTab.url.includes("aubi-plus.de")) {
-              scriptToInject = "dist/aubiplus_script.js";
-            } else if (currTab.url && currTab.url.includes("azubi.de")) {
-              scriptToInject = "dist/azubi_script.js";
-            }
+            const matchedPortal = detectPortalFromUrl(currTab.url);
+            const scriptToInject = matchedPortal ? matchedPortal.script : "dist/arbeitsagentur_script.js";
 
             await chrome.scripting.executeScript({
               target: { tabId: currTab.id },
@@ -636,12 +613,14 @@ export async function bindPopup() {
     chrome.storage.local.set({ targetLimit: newLimit });
     updateProgress();
 
-    chrome.storage.local.get(["portalLimits"], (res) => {
-      const limits = res.portalLimits || {};
-      const key = activePortalLabel ? activePortalLabel.toLowerCase().replace(/[^a-z]/g, "") : "googlemaps";
-      limits[key] = newLimit;
-      chrome.storage.local.set({ portalLimits: limits });
-    });
+    if (activePortalLabel) {
+      chrome.storage.local.get(["portalLimits"], (res) => {
+        const limits = res.portalLimits || {};
+        const key = activePortalLabel.toLowerCase().replace(/[^a-z]/g, "");
+        limits[key] = newLimit;
+        chrome.storage.local.set({ portalLimits: limits });
+      });
+    }
 
     sendMessageToTab({ action: "updateLimit", limit: newLimit }, () => {});
   }
@@ -655,7 +634,9 @@ export async function bindPopup() {
         updateProgress();
       }
       if (response.scrapedCount !== undefined) {
-        countDisplay.innerText = response.scrapedCount;
+        const displayCount =
+          response.runLimit && response.runCount !== undefined ? response.runCount : response.scrapedCount;
+        countDisplay.innerText = displayCount;
         updateProgress();
       }
       if (response.isScraping) {
@@ -696,18 +677,19 @@ export async function bindPopup() {
       autoExportCheckbox.checked = result.autoExport === true;
     }
 
-    if (deepEmailLookupCheckbox) {
+    if (deepEmailLookupCheckbox || gmapsDeepLookupCheckbox) {
+      let resolvedDeep = result.deepEmailLookup === true;
       if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.contains) {
         const hasPerm = await new Promise((resolve) => {
           chrome.permissions.contains({ origins: ["http://*/*", "https://*/*"] }, resolve);
         });
-        deepEmailLookupCheckbox.checked = resolveDeepEmailSetting(result.deepEmailLookup, hasPerm);
+        resolvedDeep = resolveDeepEmailSetting(result.deepEmailLookup, hasPerm);
         if (!hasPerm && result.deepEmailLookup) {
           chrome.storage.local.set({ deepEmailLookup: false });
         }
-      } else {
-        deepEmailLookupCheckbox.checked = result.deepEmailLookup === true;
       }
+      if (deepEmailLookupCheckbox) deepEmailLookupCheckbox.checked = resolvedDeep;
+      if (gmapsDeepLookupCheckbox) gmapsDeepLookupCheckbox.checked = resolvedDeep;
     }
 
     if (result.scrapedData) {
@@ -753,7 +735,9 @@ export async function bindPopup() {
             totalDisplay.innerText = response.total;
           }
           if (response.scrapedCount !== undefined) {
-            countDisplay.innerText = response.scrapedCount;
+            const displayCount =
+              response.runLimit && response.runCount !== undefined ? response.runCount : response.scrapedCount;
+            countDisplay.innerText = displayCount;
             updateProgress();
           }
           updateUI(response.isPaused ? "paused" : "running");
@@ -840,7 +824,7 @@ export async function bindPopup() {
     });
   }
 
-  function syncLeadMutations(nextList, removedCount = 1, toastKey = "toastLeadDeleted") {
+  function syncLeadMutations(nextList, removedCount = 1, toastKey = "toastLeadDeleted", removedKeys = []) {
     const remainingPortalCount = activePortalLabel
       ? nextList.filter((d) => d && d.source === activePortalLabel).length
       : nextList.length;
@@ -849,14 +833,22 @@ export async function bindPopup() {
     if (downloadExcelBtn) downloadExcelBtn.disabled = empty;
     if (copyEmailsBtn) copyEmailsBtn.disabled = empty;
     updateProgress();
-    chrome.storage.local.set(
-      { scrapedData: nextList, lastDisplayCount: remainingPortalCount || nextList.length },
-      () => {
-        renderPreviewTable(nextList);
-        const tpl = i18n[currentLang][toastKey] || "Updated leads";
-        showToast(toastContainer, tpl.replace("{count}", String(removedCount)), "info");
-      }
-    );
+    const payload = {
+      scrapedData: nextList,
+      lastDisplayCount: remainingPortalCount || nextList.length,
+    };
+    if (Array.isArray(removedKeys) && removedKeys.length > 0) {
+      payload.scrapedDataSync = {
+        nonce: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        action: "remove",
+        keys: removedKeys,
+      };
+    }
+    chrome.storage.local.set(payload, () => {
+      renderPreviewTable(nextList);
+      const tpl = i18n[currentLang][toastKey] || "Updated leads";
+      showToast(toastContainer, tpl.replace("{count}", String(removedCount)), "info");
+    });
   }
 
   // Initialize telemetry and preview controllers
@@ -897,7 +889,7 @@ export async function bindPopup() {
           }
           return true;
         });
-        syncLeadMutations(next, 1, "toastLeadDeleted");
+        syncLeadMutations(next, 1, "toastLeadDeleted", [targetKey]);
       });
     },
     onClearFiltered: ({ portal, query }) => {
@@ -912,8 +904,9 @@ export async function bindPopup() {
           title: i18n[currentLang]?.clearFilteredTitle || "Clear Matching Leads",
           desc: descTpl.replace("{count}", String(matched.size)),
           onConfirm: () => {
+            const removedKeys = Array.from(matched).map(leadIdentityKey);
             const next = current.filter((item) => !matched.has(item));
-            syncLeadMutations(next, matched.size, "toastFilteredCleared");
+            syncLeadMutations(next, matched.size, "toastFilteredCleared", removedKeys);
           },
         });
       });
@@ -974,23 +967,24 @@ export async function bindPopup() {
   if (autoExportCheckbox) {
     autoExportCheckbox.addEventListener("change", saveSettings);
   }
-  if (deepEmailLookupCheckbox) {
-    deepEmailLookupCheckbox.addEventListener("change", () => {
-      if (deepEmailLookupCheckbox.checked) {
+  function bindDeepLookupToggle(sourceEl, mirrorEl) {
+    if (!sourceEl) return;
+    sourceEl.addEventListener("change", () => {
+      if (mirrorEl) mirrorEl.checked = sourceEl.checked;
+      if (sourceEl.checked) {
         if (typeof chrome !== "undefined" && chrome.permissions && chrome.permissions.request) {
           chrome.permissions.request({ origins: ["http://*/*", "https://*/*"] }, (granted) => {
+            sourceEl.checked = Boolean(granted);
+            if (mirrorEl) mirrorEl.checked = Boolean(granted);
+            chrome.storage.local.set({ deepEmailLookup: Boolean(granted) });
+            syncSettings();
             if (granted) {
-              chrome.storage.local.set({ deepEmailLookup: true });
-              syncSettings();
               showToast(
                 toastContainer,
                 i18n[currentLang]?.deepEmailPermissionGranted || "Website permissions granted",
                 "success"
               );
             } else {
-              deepEmailLookupCheckbox.checked = false;
-              chrome.storage.local.set({ deepEmailLookup: false });
-              syncSettings();
               showToast(
                 toastContainer,
                 i18n[currentLang]?.deepEmailPermissionDenied || "Permissions required for deep lookup",
@@ -1006,6 +1000,9 @@ export async function bindPopup() {
       }
     });
   }
+
+  bindDeepLookupToggle(deepEmailLookupCheckbox, gmapsDeepLookupCheckbox);
+  bindDeepLookupToggle(gmapsDeepLookupCheckbox, deepEmailLookupCheckbox);
 
   limitInput.addEventListener("input", handleLimitUpdate);
   limitInput.addEventListener("change", handleLimitUpdate);
@@ -1077,7 +1074,7 @@ export async function bindPopup() {
       }
     }
 
-    sendMessageToTab({ action: "start", limit, tabId: currTab.id, settings: getSettings() }, (response) => {
+    sendMessageToTab({ action: "start", limit, perRunLimit: true, tabId: currTab.id, settings: getSettings() }, (response) => {
       if (response && response.status === "started") {
         updateUI("running");
       } else if (!response) {
@@ -1122,29 +1119,68 @@ export async function bindPopup() {
       title: i18n[currentLang]["modalTitle"],
       desc: i18n[currentLang]["modalDesc"],
       onConfirm: () => {
-        sendMessageToTab({ action: "reset" }, (response) => {
-          if (response && response.status === "reset") {
+        chrome.storage.local.get(["activeTabId", "gmapsBatchState"], (lockRes) => {
+          const prevTabId = lockRes?.activeTabId || lockRes?.gmapsBatchState?.tabId || null;
+          const finishResetUi = () => {
             countDisplay.innerText = "0";
             totalDisplay.innerText = "\u2014";
             downloadExcelBtn.disabled = true;
             if (copyEmailsBtn) copyEmailsBtn.disabled = true;
             lastFilteredCount = 0;
             updateExportButtonCounts(0);
+            renderPreviewTable([]);
             updateProgress();
             updateUI("idle");
-            chrome.storage.local.set({ lastDisplayCount: 0 });
-            chrome.tabs.query({ active: true, currentWindow: true }).then(([currentActiveTab]) => {
-              chrome.runtime.sendMessage({ action: "badgeClear", tabId: currentActiveTab?.id });
-            });
+            PopupGmaps.updateQueueStatus({ active: false });
+            if (typeof chrome.runtime?.sendMessage === "function") {
+              chrome.runtime.sendMessage({ action: "badgeClear", tabId: tab?.id || prevTabId || undefined });
+            }
             showToast(toastContainer, i18n[currentLang]["toastReset"], "info");
-            sendMessageToTab({ action: "countResults" }, (countResponse) => {
-              if (countResponse && countResponse.total !== undefined) {
-                totalDisplay.innerText = countResponse.total;
-                updateProgress();
+            if (tab && tab.id && isUrlValid(tab.url)) {
+              sendMessageToTab({ action: "countResults" }, (countResponse) => {
+                if (countResponse && countResponse.total !== undefined) {
+                  totalDisplay.innerText = countResponse.total;
+                  updateProgress();
+                }
+              });
+            }
+          };
+
+          const clearStorageAndFinish = () => {
+            const batchReset = lockRes?.gmapsBatchState
+              ? { ...lockRes.gmapsBatchState, active: false }
+              : undefined;
+            const patch = {
+              scrapedData: [],
+              isScraping: false,
+              isPaused: false,
+              activeTabId: null,
+              lastDisplayCount: 0,
+              ...(batchReset ? { gmapsBatchState: batchReset } : {}),
+            };
+            const keysToRemove = [...PORTAL_SESSION_KEYS, "waitingForCaptcha"];
+            if (typeof chrome.storage.local.remove === "function") {
+              chrome.storage.local.remove(keysToRemove, () => {
+                chrome.storage.local.set(patch, finishResetUi);
+              });
+            } else {
+              chrome.storage.local.set(patch, finishResetUi);
+            }
+          };
+
+          if (prevTabId && chrome.tabs && typeof chrome.tabs.sendMessage === "function") {
+            chrome.tabs.sendMessage(prevTabId, { action: "reset" }, () => {
+              void chrome.runtime?.lastError;
+              if (tab && tab.id && tab.id !== prevTabId && isUrlValid(tab.url)) {
+                sendMessageToTab({ action: "reset" }, () => clearStorageAndFinish());
+              } else {
+                clearStorageAndFinish();
               }
             });
-          } else if (!response) {
-            updateUI("error", "Error connecting to content script.");
+          } else if (tab && tab.id && isUrlValid(tab.url)) {
+            sendMessageToTab({ action: "reset" }, () => clearStorageAndFinish());
+          } else {
+            clearStorageAndFinish();
           }
         });
       },
@@ -1275,7 +1311,12 @@ export async function bindPopup() {
         activityLog.classList.add("active", "throttling");
         activityLog.innerText = `⏳ ${i18n[currentLang]["throttling"]}`;
       } else {
-        const displayCount = request.portalCount !== undefined ? request.portalCount : request.count;
+        const displayCount =
+          request.runLimit && request.runCount !== undefined
+            ? request.runCount
+            : request.portalCount !== undefined
+              ? request.portalCount
+              : request.count;
         animateCount(countDisplay, displayCount);
         PopupMetrics.updateMetrics(displayCount || 0);
         activityLog.classList.remove("throttling");
@@ -1288,7 +1329,12 @@ export async function bindPopup() {
         updatePreviewFromStorage();
       }
     } else if (request.action === "finished") {
-      const displayCount = request.portalCount !== undefined ? request.portalCount : request.count;
+      const displayCount =
+        request.runLimit && request.runCount !== undefined
+          ? request.runCount
+          : request.portalCount !== undefined
+            ? request.portalCount
+            : request.count;
       animateCount(countDisplay, displayCount);
       activityLog.classList.remove("throttling");
       if (!(request.early || request.empty || request.selectorDrift)) {

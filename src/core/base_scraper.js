@@ -23,6 +23,8 @@ export class BaseScraper {
     this.scrapedData = [];
     this._seenEmails = new Set();
     this.portalCount = 0;
+    this.runCount = 0;
+    this.runLimit = null;
     this.targetLimit = 50;
     this.processedHits = 0;
     this.session = null;
@@ -32,6 +34,7 @@ export class BaseScraper {
     this._lastPageDoc = null;
     this._storageListenerAttached = false;
     this._silentFinish = false;
+    this._lastSyncNonce = null;
 
     this.finishedSound =
       typeof Audio !== "undefined" && typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getURL
@@ -86,15 +89,22 @@ export class BaseScraper {
   async onSessionRecovered(session) {
     this.targetLimit = session.targetLimit || session.limit || 50;
     this.processedHits = session.processedHits || 0;
+    this.runCount = session.runCount || 0;
+    this.runLimit = session.runLimit ?? null;
     this.isScraping = session.isScraping || false;
     this.isPaused = session.isPaused || false;
     if (session.sessionId) {
       this.sessionId = session.sessionId;
     }
+    this._startOpts = {
+      ...(this._startOpts || {}),
+      perRunLimit: Boolean(session.perRunLimit),
+      queueSessionId: session.queueSessionId || this._startOpts?.queueSessionId || "",
+    };
 
     if (this.isScraping && !this.isPaused) {
       console.log(`[${this.portalSource}] Auto-resuming session: ${this.portalCount}/${this.targetLimit} leads.`);
-      this.start(this.targetLimit, false);
+      this.start(this.targetLimit, false, null, { ...this._startOpts, _isResuming: true });
     }
   }
 
@@ -102,15 +112,23 @@ export class BaseScraper {
     if (tabId !== null && tabId !== undefined) {
       this.tabId = tabId;
     }
+    const isResuming = Boolean(startOpts._isResuming);
     this._silentFinish = Boolean(startOpts.silentFinish);
     this._startOpts = startOpts;
     if (startOpts.queueSessionId) {
       this.sessionId = startOpts.queueSessionId;
-    } else if (reset || !this.sessionId) {
+    } else if (reset || !this.sessionId || !isResuming) {
       this.sessionId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     }
     if (this._isScrapingLoopActive) {
-      this.targetLimit = startOpts.perRunLimit ? this.portalCount + (limit || 50) : limit || 50;
+      if (startOpts.perRunLimit) {
+        const nextRunLimit = limit || 50;
+        this.runLimit = nextRunLimit;
+        this.targetLimit = (this.portalCount - this.runCount) + nextRunLimit;
+      } else {
+        this.runLimit = null;
+        this.targetLimit = limit || 50;
+      }
       this.isPaused = false;
       return;
     }
@@ -119,6 +137,10 @@ export class BaseScraper {
     this.isScraping = true;
     this.isPaused = false;
     this.targetLimit = limit || 50;
+    if (!isResuming) {
+      this.runCount = 0;
+      this.runLimit = startOpts.perRunLimit ? (limit || 50) : null;
+    }
     this.startTime = Date.now();
     await StorageHelper.setMultiple({
       isScraping: true,
@@ -132,6 +154,7 @@ export class BaseScraper {
       this.scrapedData = [];
       this._seenEmails.clear();
       this.portalCount = 0;
+      this.runCount = 0;
       this.processedHits = 0;
       this._sawAnyCandidate = false;
       this._lastPageDoc = null;
@@ -149,8 +172,9 @@ export class BaseScraper {
       );
       this.portalCount = this.scrapedData.filter((d) => d.source === this.portalSource).length;
       this._sawAnyCandidate = this.portalCount > 0;
-      if (startOpts.perRunLimit) {
-        this.targetLimit = this.portalCount + (limit || 50);
+      if (!isResuming && startOpts.perRunLimit) {
+        this.runLimit = limit || 50;
+        this.targetLimit = this.portalCount + this.runLimit;
       }
     }
 
@@ -181,7 +205,7 @@ export class BaseScraper {
     StorageHelper.setMultiple({ isPaused: false });
     this.saveSession();
     if (this.isScraping && !this._isScrapingLoopActive) {
-      this.start(this.targetLimit, false);
+      this.start(this.targetLimit, false, null, { ...(this._startOpts || {}), _isResuming: true });
     }
   }
 
@@ -207,6 +231,8 @@ export class BaseScraper {
     this.scrapedData = [];
     this._seenEmails.clear();
     this.portalCount = 0;
+    this.runCount = 0;
+    this.runLimit = null;
     this.processedHits = 0;
     this.sessionId = null;
     const notice = typeof document !== "undefined" ? document.getElementById("scraper-notice") : null;
@@ -229,11 +255,15 @@ export class BaseScraper {
 
   async saveSession(extra = {}, includeData = true) {
     const payload = {
-      lastDisplayCount: this.portalCount,
+      lastDisplayCount: this._startOpts?.perRunLimit ? this.runCount : this.portalCount,
       activePortal: this.portalSource,
       [this.sessionKey]: {
         targetLimit: this.targetLimit,
         processedHits: this.processedHits,
+        runCount: this.runCount,
+        runLimit: this.runLimit,
+        perRunLimit: Boolean(this._startOpts?.perRunLimit),
+        queueSessionId: this._startOpts?.queueSessionId || "",
         isScraping: this.isScraping,
         isPaused: this.isPaused,
         sessionId: this.sessionId,
@@ -272,10 +302,11 @@ export class BaseScraper {
     };
     this.scrapedData.push(record);
     this.portalCount++;
+    this.runCount++;
     if (persist) {
       StorageHelper.setMultiple({
         scrapedData: this.scrapedData,
-        lastDisplayCount: this.portalCount,
+        lastDisplayCount: this._startOpts?.perRunLimit ? this.runCount : this.portalCount,
         activePortal: this.portalSource,
       });
     }
@@ -285,6 +316,8 @@ export class BaseScraper {
       portal: this.portalSource,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
+      runCount: this.runCount,
+      runLimit: this.runLimit,
       currentTitle: lead.company ? `✓ ${lead.company}` : "Lead found",
     });
     return true;
@@ -397,8 +430,13 @@ export class BaseScraper {
     return { processedCount, pausedOut: false };
   }
 
+  static _leadKey(row) {
+    if (!row) return "";
+    return `${String(row.email || "").trim().toLowerCase()}|${String(row.company || "").trim().toLowerCase()}|${row.extractedAt || ""}`;
+  }
+
   /**
-   * Keep scraper settings live-synchronized across tabs via chrome.storage.onChanged.
+   * Keep scraper settings and lead deletions live-synchronized across tabs via chrome.storage.onChanged.
    */
   attachStorageSyncListener() {
     if (
@@ -426,7 +464,59 @@ export class BaseScraper {
       if (changes.deepEmailLookup) {
         this.settings.deepEmailLookup = changes.deepEmailLookup.newValue === true;
       }
-      if (changes.scrapedData && Array.isArray(changes.scrapedData.newValue)) {
+
+      const syncEvent = changes.scrapedDataSync?.newValue;
+      if (
+        syncEvent &&
+        syncEvent.action === "remove" &&
+        Array.isArray(syncEvent.keys) &&
+        syncEvent.keys.length > 0 &&
+        syncEvent.nonce !== this._lastSyncNonce
+      ) {
+        this._lastSyncNonce = syncEvent.nonce;
+        const removeSet = new Set(syncEvent.keys);
+        let removedFromCurrentRun = 0;
+        this.scrapedData = this.scrapedData.filter((d) => {
+          if (!d) return false;
+          if (removeSet.has(BaseScraper._leadKey(d))) {
+            if (d.source === this.portalSource && (!this.sessionId || d.sessionId === this.sessionId)) {
+              removedFromCurrentRun++;
+            }
+            return false;
+          }
+          return true;
+        });
+        this._seenEmails = new Set(
+          this.scrapedData.filter((d) => d && d.email).map((d) => String(d.email).trim().toLowerCase())
+        );
+        this.portalCount = this.scrapedData.filter((d) => d && d.source === this.portalSource).length;
+        if (removedFromCurrentRun > 0) {
+          this.runCount = Math.max(0, this.runCount - removedFromCurrentRun);
+          if (this.runLimit !== null) {
+            this.targetLimit = (this.portalCount - this.runCount) + this.runLimit;
+          }
+        }
+        return;
+      }
+
+      if (
+        this.isScraping &&
+        changes.isScraping?.newValue === false &&
+        changes.scrapedData &&
+        Array.isArray(changes.scrapedData.newValue) &&
+        changes.scrapedData.newValue.length === 0
+      ) {
+        this.isScraping = false;
+        this.isPaused = false;
+        this.scrapedData = [];
+        this._seenEmails.clear();
+        this.portalCount = 0;
+        this.runCount = 0;
+        this.runLimit = null;
+        return;
+      }
+
+      if (!changes.scrapedDataSync && changes.scrapedData && Array.isArray(changes.scrapedData.newValue)) {
         const nextList = changes.scrapedData.newValue;
         const canSync =
           (!this._isScrapingLoopActive || (this.isPaused && nextList.length === 0)) &&
@@ -508,20 +598,21 @@ export class BaseScraper {
     const elapsedSec = Math.floor(durationMs / 1000);
     const elapsedMin = durationMs / 60000;
     const minSec = `${Math.floor(elapsedSec / 60)}:${(elapsedSec % 60).toString().padStart(2, "0")}`;
-    const speedStr = durationMs >= 2000 && elapsedMin > 0 ? (this.portalCount / elapsedMin).toFixed(1) + "/min" : "—";
+    const displayCount = this._startOpts?.perRunLimit ? this.runCount : this.portalCount;
+    const speedStr = durationMs >= 2000 && elapsedMin > 0 ? (displayCount / elapsedMin).toFixed(1) + "/min" : "—";
 
     await StorageHelper.setMultiple({
       scrapedData: this.scrapedData,
       isScraping: false,
       isPaused: false,
       activeTabId: null,
-      lastDisplayCount: this.portalCount,
+      lastDisplayCount: displayCount,
       finalElapsed: minSec,
       finalSpeed: speedStr,
       activePortal: this.portalSource,
     });
 
-    const totalChecked = restExtra.totalChecked ?? (this.processedHits || this.portalCount);
+    const totalChecked = restExtra.totalChecked ?? (this.processedHits || displayCount);
 
     if (!isSilent) {
       const sessionLeads = this.scrapedData.filter(
@@ -531,7 +622,10 @@ export class BaseScraper {
         sessionLeads.length > 0
           ? sessionLeads
           : this.scrapedData.filter((d) => d && d.source === this.portalSource);
-      const historyCount = this._startOpts?.queueSessionId ? snapshotLeads.length : this.portalCount;
+      const historyCount =
+        this._startOpts?.perRunLimit || this._startOpts?.queueSessionId
+          ? sessionLeads.length
+          : this.portalCount;
 
       await BaseScraper.recordSessionHistory({
         id: this.sessionId || undefined,
@@ -552,6 +646,8 @@ export class BaseScraper {
       portal: this.portalSource,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
+      runCount: this.runCount,
+      runLimit: this.runLimit,
       totalChecked,
       autoExported: Boolean(autoExported),
       selectorDrift,
@@ -651,7 +747,13 @@ export class BaseScraper {
             StorageHelper.setMultiple(this.settings);
           },
           onUpdateLimit: (limit) => {
-            this.targetLimit = limit;
+            if (this.runLimit !== null || this._startOpts?.perRunLimit) {
+              const nextRunLimit = limit || 50;
+              this.runLimit = nextRunLimit;
+              this.targetLimit = (this.portalCount - this.runCount) + nextRunLimit;
+            } else {
+              this.targetLimit = limit;
+            }
           },
           onPause: () => {
             this.pause();
@@ -708,7 +810,7 @@ export class BaseScraper {
             } else {
               StorageHelper.setMultiple({
                 scrapedData: this.scrapedData,
-                lastDisplayCount: this.portalCount,
+                lastDisplayCount: this._startOpts?.perRunLimit ? this.runCount : this.portalCount,
                 activePortal: this.portalSource,
               });
             }
@@ -717,6 +819,8 @@ export class BaseScraper {
             sendResponse({
               total,
               scrapedCount: this.portalCount,
+              runCount: this.runCount,
+              runLimit: this.runLimit,
               isScraping: this.isScraping,
               isPaused: this.isPaused,
             });

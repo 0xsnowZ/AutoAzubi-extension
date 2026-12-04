@@ -66,6 +66,14 @@ test("Security - isForbiddenHost blocks loopback, private IPs and non-standard h
   assert.equal(isForbiddenHost("fd-systeme.de"), false);
   assert.equal(isForbiddenHost("fe8-portal.de"), false);
   assert.equal(isForbiddenHost("ff-technik.de"), false);
+
+  // Deprecated IPv4-compatible IPv6 (::/96) and NAT64 prefixes wrapping private IPv4
+  assert.equal(isForbiddenHost(new URL("http://[::127.0.0.1]/").hostname), true);
+  assert.equal(isForbiddenHost(new URL("http://[::10.0.0.1]/").hostname), true);
+  assert.equal(isForbiddenHost(new URL("http://[64:ff9b::127.0.0.1]/").hostname), true);
+  assert.equal(isForbiddenHost(new URL("http://[64:ff9b:1::192.168.1.1]/").hostname), true);
+  assert.equal(isForbiddenHost("2606:4700:4700::1111"), false);
+  assert.equal(isForbiddenHost(new URL("http://[2001:4860:4860::8888]/").hostname), false);
 });
 
 test("Security - isUrlAllowed and validateExternalCrawlUrl enforce protocols and hosts", () => {

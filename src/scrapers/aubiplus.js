@@ -75,14 +75,13 @@ export class AubiPlusScraper extends BaseScraper {
   }
 
   async countResults() {
-    await this.applyFilters();
     const titleEl =
-      (await waitForElement(".mb-0.pe-5.pe-sm-0.text-md-center.suchmaschine-title", 5000)) ||
-      (await waitForElement(".suchmaschine-title", 2000));
+      document.querySelector(".mb-0.pe-5.pe-sm-0.text-md-center.suchmaschine-title") ||
+      document.querySelector(".suchmaschine-title");
     if (titleEl) {
       const dangerSpan = titleEl.querySelector(".text-danger");
       if (dangerSpan) {
-        const numText = dangerSpan.innerText.replace(/\D/g, "");
+        const numText = (dangerSpan.innerText || dangerSpan.textContent || "").replace(/\D/g, "");
         const num = parseInt(numText, 10);
         return isNaN(num) ? 0 : num;
       }

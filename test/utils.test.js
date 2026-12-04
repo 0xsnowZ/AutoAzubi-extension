@@ -83,6 +83,7 @@ test("Utils - BaseScraper.recordSessionHistory updates history and lifetimeStats
     },
     runtime: {
       sendMessage: () => Promise.resolve(),
+      onMessage: { addListener: () => {} },
     },
   };
 
@@ -262,4 +263,140 @@ test("Utils - BaseScraper clears/rebuilds _seenEmails on start and includes tabI
   scraper.scrape = async () => {};
   await scraper.start(10, true, 77);
   assert.equal(scraper._seenEmails.size, 0);
+});
+
+test("Utils - BaseScraper perRunLimit extracts additional leads beyond existing portalCount", async () => {
+  let savedStorage = {
+    scrapedData: [
+      { company: "Prev1", email: "prev1@test.de", source: "TestPortal", sessionId: "old-s" },
+      { company: "Prev2", email: "prev2@test.de", source: "TestPortal", sessionId: "old-s" },
+    ],
+  };
+  const sentMessages = [];
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res = {};
+          list.forEach((k) => { res[k] = savedStorage[k]; });
+          if (cb) cb(res);
+          return Promise.resolve(res);
+        },
+        set: (obj, cb) => {
+          Object.assign(savedStorage, obj);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete savedStorage[k]);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+      },
+    },
+    runtime: {
+      sendMessage: (msg) => {
+        sentMessages.push(msg);
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const scraper = new BaseScraper({ portalSource: "TestPortal" });
+  scraper.scrape = async () => {
+    assert.equal(scraper.addLead({ company: "New1", email: "new1@test.de" }, false), true);
+    assert.equal(scraper.addLead({ company: "New2", email: "new2@test.de" }, false), true);
+    assert.equal(scraper.addLead({ company: "New3", email: "new3@test.de" }, false), false);
+    await scraper.finish({ totalChecked: 3 });
+  };
+
+  await scraper.start(2, false, 88, { perRunLimit: true });
+
+  assert.equal(scraper.portalCount, 4);
+  assert.equal(scraper.runCount, 2);
+  assert.equal(scraper.runLimit, 2);
+  assert.equal(savedStorage.lastDisplayCount, 2);
+  assert.equal(savedStorage.scrapingHistory[0].leadsFound, 2);
+  const finishMsg = sentMessages.find((m) => m.action === "finished");
+  assert.equal(finishMsg.runCount, 2);
+  assert.equal(finishMsg.runLimit, 2);
+});
+
+test("Utils - BaseScraper syncs popup lead removals and remote resets during active scrapes", async () => {
+  const changeListeners = [];
+  let savedStorage = {};
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res = {};
+          list.forEach((k) => { res[k] = savedStorage[k]; });
+          if (cb) cb(res);
+          return Promise.resolve(res);
+        },
+        set: (obj, cb) => {
+          Object.assign(savedStorage, obj);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete savedStorage[k]);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+      },
+      onChanged: {
+        addListener: (fn) => changeListeners.push(fn),
+      },
+    },
+    runtime: {
+      sendMessage: () => Promise.resolve(),
+      onMessage: { addListener: () => {} },
+    },
+  };
+
+  const scraper = new BaseScraper({ portalSource: "TestPortal" });
+  await scraper.init();
+  scraper.isScraping = true;
+  scraper._isScrapingLoopActive = true;
+  scraper.sessionId = "s-active";
+  scraper.runLimit = 5;
+  scraper.targetLimit = 5;
+
+  scraper.addLead({ company: "Keep Co", email: "keep@test.de", extractedAt: "t1" }, false);
+  scraper.addLead({ company: "Drop Co", email: "drop@test.de", extractedAt: "t2" }, false);
+  scraper.addLead({ company: "Concurrent Co", email: "conc@test.de", extractedAt: "t3" }, false);
+
+  const dropKey = BaseScraper._leadKey({ company: "Drop Co", email: "drop@test.de", extractedAt: "t2" });
+  for (const fn of changeListeners) {
+    fn(
+      {
+        scrapedDataSync: { newValue: { nonce: "n1", action: "remove", keys: [dropKey] } },
+      },
+      "local"
+    );
+  }
+
+  assert.deepEqual(
+    scraper.scrapedData.map((d) => d.email),
+    ["keep@test.de", "conc@test.de"],
+    "Deleted lead must be removed without dropping concurrently added leads"
+  );
+  assert.equal(scraper.portalCount, 2);
+  assert.equal(scraper.runCount, 2);
+
+  // Remote reset from another tab clears active scraper
+  for (const fn of changeListeners) {
+    fn(
+      {
+        isScraping: { oldValue: true, newValue: false },
+        scrapedData: { oldValue: scraper.scrapedData, newValue: [] },
+      },
+      "local"
+    );
+  }
+  assert.equal(scraper.isScraping, false);
+  assert.equal(scraper.scrapedData.length, 0);
 });

@@ -152,6 +152,7 @@ export const AutoAzubiI18n = {
     previewRemoveLead: "Remove lead",
     clearFilteredTitle: "Clear Matching Leads",
     clearFilteredDesc: "Are you sure you want to delete all {count} matching lead(s) from this view?",
+    gmapsDeepLookupLabel: "Deep Email Lookup (Websites)",
   },
   de: {
     titleText: "AutoAzubi Extractor",
@@ -302,6 +303,7 @@ export const AutoAzubiI18n = {
     previewRemoveLead: "Lead entfernen",
     clearFilteredTitle: "Gefilterte Leads löschen",
     clearFilteredDesc: "Möchten Sie wirklich alle {count} passenden Lead(s) aus dieser Ansicht löschen?",
+    gmapsDeepLookupLabel: "Tiefensuche (Firmen-Websites)",
   },
   fr: {
     titleText: "AutoAzubi Extractor",
@@ -452,6 +454,7 @@ export const AutoAzubiI18n = {
     previewRemoveLead: "Supprimer ce prospect",
     clearFilteredTitle: "Supprimer les prospects filtrés",
     clearFilteredDesc: "Voulez-vous vraiment supprimer les {count} prospect(s) affiché(s) de cette vue ?",
+    gmapsDeepLookupLabel: "Recherche approfondie (Sites web)",
   },
   ar: {
     titleText: "AutoAzubi Extractor",
@@ -602,6 +605,7 @@ export const AutoAzubiI18n = {
     previewRemoveLead: "حذف النتيجة",
     clearFilteredTitle: "حذف النتائج المطابقة",
     clearFilteredDesc: "هل أنت متأكد من حذف جميع النتائج المطابقة ({count}) من هذا العرض؟",
+    gmapsDeepLookupLabel: "البحث العميق (مواقع الشركات)",
   },
 };
 

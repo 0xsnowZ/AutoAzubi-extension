@@ -15,16 +15,53 @@ export const POPUP_STORAGE_KEYS = [
   "activePortal",
 ];
 
+export const PORTAL_SESSION_KEYS = [
+  "arbeitsagenturScrapingSession",
+  "ausbildungScrapingSession",
+  "aubiplusScrapingSession",
+  "azubiScrapingSession",
+  "gmapsScrapingSession",
+];
+
+function matchesDomain(hostname, domain) {
+  return hostname === domain || hostname.endsWith("." + domain);
+}
+
+export function detectPortalFromUrl(url) {
+  if (!url || typeof url !== "string") return null;
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol)) return null;
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname || "/";
+    if (matchesDomain(host, "arbeitsagentur.de")) {
+      return { id: "arbeitsagentur-btn", label: "Arbeitsagentur", script: "dist/arbeitsagentur_script.js" };
+    }
+    if (matchesDomain(host, "ausbildung.de")) {
+      return { id: "ausbildung-btn", label: "Ausbildung.de", script: "dist/ausbildung_script.js" };
+    }
+    if (matchesDomain(host, "aubi-plus.de")) {
+      return { id: "aubiplus-btn", label: "Aubi-Plus.de", script: "dist/aubiplus_script.js" };
+    }
+    if (matchesDomain(host, "azubi.de")) {
+      return { id: "azubi-btn", label: "Azubi.de", script: "dist/azubi_script.js" };
+    }
+    if (
+      matchesDomain(host, "dasoertliche.de") ||
+      host === "maps.google.com" ||
+      host === "maps.google.de" ||
+      ((matchesDomain(host, "google.com") || matchesDomain(host, "google.de")) && path.startsWith("/maps"))
+    ) {
+      return { id: null, label: "Google Maps", script: "dist/gmaps_script.js" };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function isUrlValid(url) {
-  if (!url) return false;
-  return (
-    url.includes("arbeitsagentur.de") ||
-    url.includes("ausbildung.de") ||
-    url.includes("aubi-plus.de") ||
-    url.includes("azubi.de") ||
-    (url.includes("google.") && url.includes("map")) ||
-    url.includes("dasoertliche.de")
-  );
+  return Boolean(detectPortalFromUrl(url));
 }
 
 export function resolveDeepEmailSetting(storedPref, hasPermission) {
