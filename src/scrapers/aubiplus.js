@@ -1,12 +1,13 @@
 import { BaseScraper } from "../core/base_scraper.js";
 import { fetchWithRetry } from "../core/crawler.js";
-import { parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
+import { decodeHtmlEntities, parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
 import { extractEmailFromHtml } from "../core/email.js";
 import {
   extractAddressFromDoc,
   extractCompanyFromDoc,
   extractJobTitleFromDoc,
   extractPhoneFromHtml,
+  normalizePhoneCandidate,
   resolveCompanyWebsite,
 } from "../core/extractors.js";
 
@@ -39,16 +40,18 @@ export class AubiPlusScraper extends BaseScraper {
   }
 
   async applyFilters() {
-    const dropdownBtn = await waitForElement(".btn-filter", 5000);
+    const existingCheckbox = document.querySelector("#fTyp_ausbildung");
+    if (existingCheckbox && existingCheckbox.checked) {
+      return;
+    }
+    const dropdownBtn = await waitForElement(".btn-filter", 1200);
     if (dropdownBtn) {
       dropdownBtn.click();
-      const ausbildungCheckbox = await waitForElement("#fTyp_ausbildung", 3000);
+      const ausbildungCheckbox = await waitForElement("#fTyp_ausbildung", 2000);
       const ausbildungLabel = document.querySelector('label[for="fTyp_ausbildung"]');
-      if (ausbildungCheckbox && ausbildungLabel) {
-        if (!ausbildungCheckbox.checked) {
-          ausbildungLabel.click();
-          await sleep(800);
-        }
+      if (ausbildungCheckbox && ausbildungLabel && !ausbildungCheckbox.checked) {
+        ausbildungLabel.click();
+        await sleep(800);
       }
     }
   }
@@ -90,8 +93,10 @@ export class AubiPlusScraper extends BaseScraper {
   }
 
   async scrape() {
-    await this.applyFilters();
-    await sleep(1000);
+    if (this.currentPage === 1 && !this.currentPageUrl) {
+      await this.applyFilters();
+      await sleep(1000);
+    }
 
     for (const item of this.scrapedData) {
       if (item.link) this.seenUrls.add(item.link);
@@ -99,18 +104,26 @@ export class AubiPlusScraper extends BaseScraper {
 
     let docToSearch = document;
     let needsNextNavigation = false;
+    const visitedPageUrls = new Set();
 
     if (this.currentPage > 1 && this.currentPageUrl && typeof fetchWithRetry === "function") {
       try {
         console.log(`[AubiPlus] Resuming at page ${this.currentPage}: ${this.currentPageUrl}`);
+        visitedPageUrls.add(this.currentPageUrl);
         const res = await fetchWithRetry(this.currentPageUrl);
         if (res && res.ok) {
           const text = await res.text();
           docToSearch = parseHtml(text);
           needsNextNavigation = this._pageCompleted;
+        } else {
+          console.warn(`[AubiPlus] Could not resume page ${this.currentPage} (${res?.status}).`);
+          await this.finish({ totalChecked: this.processedHits || this.seenUrls.size || this.portalCount });
+          return;
         }
       } catch (e) {
-        console.error("[AubiPlus] Error resuming at pageUrl, falling back to document:", e);
+        console.error("[AubiPlus] Error resuming at pageUrl:", e);
+        await this.finish({ totalChecked: this.processedHits || this.seenUrls.size || this.portalCount });
+        return;
       }
     }
 
@@ -119,9 +132,9 @@ export class AubiPlusScraper extends BaseScraper {
 
       if (this.currentPage > 1 && needsNextNavigation) {
         const nextBtn =
-          docToSearch.querySelector('li.page-item:not(.disabled) a[rel="next"]') ||
-          docToSearch.querySelector('li.page-item:not(.disabled) a.page-link[aria-label*="Next"]') ||
-          docToSearch.querySelector('li.page-item:not(.disabled) a.page-link[aria-label*="Weiter"]') ||
+          docToSearch.querySelector('li.page-item:not(.disabled) a[rel="next"], a[rel="next"]') ||
+          docToSearch.querySelector('li.page-item:not(.disabled) a.page-link[aria-label*="Next" i]') ||
+          docToSearch.querySelector('li.page-item:not(.disabled) a.page-link[aria-label*="Weiter" i]') ||
           Array.from(docToSearch.querySelectorAll("ul.pagination li.page-item:not(.disabled) a.page-link")).find(
             (a) =>
               (a.textContent || "").includes("»") ||
@@ -137,7 +150,13 @@ export class AubiPlusScraper extends BaseScraper {
 
         try {
           const nextUrl = resolveHref(rawHref, "https://www.aubi-plus.de");
+          if (!nextUrl || visitedPageUrls.has(nextUrl) || nextUrl === this.currentPageUrl) {
+            console.log("[AubiPlus] Pagination reached already-visited URL, ending.");
+            break;
+          }
+          visitedPageUrls.add(nextUrl);
           console.log("[AubiPlus] Fetching next page: ", nextUrl);
+          this.sendProgress(`Loading page ${this.currentPage}...`);
           const res = await fetchWithRetry(nextUrl);
           if (!res || !res.ok) {
             console.warn(`[AubiPlus] Next page fetch failed (${res?.status}): ${nextUrl}`);
@@ -230,17 +249,27 @@ export class AubiPlusScraper extends BaseScraper {
 
             let email = extractEmailFromHtml(text, "aubi-plus.de");
             const website = await resolveCompanyWebsite(doc, "aubi-plus.de");
-            const phone =
-              (() => {
-                const el = doc.querySelector(".phoneNumber");
-                return el ? el.textContent.trim() : "";
-              })() || extractPhoneFromHtml(text);
+            const rawDomPhone = (() => {
+              const el = doc.querySelector(".phoneNumber");
+              return el ? el.textContent : "";
+            })();
+            const phone = normalizePhoneCandidate(rawDomPhone) || extractPhoneFromHtml(text);
 
             const contact = (() => {
               const contactMatch = text.match(/<strong>\s*((?:Frau|Herr)\s+[^<]+?)\s*<\/strong>/i);
-              if (contactMatch) return contactMatch[1].trim();
+              if (contactMatch) return decodeHtmlEntities(contactMatch[1]).replace(/\s+/g, " ").trim();
               const altMatch = text.match(/ansprechpartner[^>]*alt="([^"]+)"/i);
-              if (altMatch) return altMatch[1].trim();
+              if (altMatch) {
+                const candidate = decodeHtmlEntities(altMatch[1]).replace(/\s+/g, " ").trim();
+                if (
+                  candidate &&
+                  !/^(?:ansprechpartner(?:\s*(?:foto|bild|icon))?|foto|portrait|bild|avatar|placeholder|logo)$/i.test(
+                    candidate
+                  )
+                ) {
+                  return candidate;
+                }
+              }
               return "";
             })();
 

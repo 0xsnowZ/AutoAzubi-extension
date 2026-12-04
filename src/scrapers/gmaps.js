@@ -1,6 +1,7 @@
 import { BaseScraper } from "../core/base_scraper.js";
 import { decodeHtmlEntities, parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
 import { extractEmailFromHtml } from "../core/email.js";
+import { cleanCompanyUrl, isValidCompanyUrl, normalizePhoneCandidate } from "../core/extractors.js";
 import { safeSendMessage } from "../core/messaging.js";
 import { StorageHelper } from "../core/storage.js";
 
@@ -68,7 +69,16 @@ export class GMapsScraper extends BaseScraper {
     } catch {}
 
     const urlParams = new URLSearchParams(searchStr);
-    const query = urlParams.get("query") || "";
+    const kwParam = urlParams.get("kw");
+    const ciParam = urlParams.get("ci");
+    if (kwParam || ciParam) {
+      return {
+        keyword: (kwParam || "").trim(),
+        city: (ciParam || "").trim(),
+      };
+    }
+
+    const query = urlParams.get("query") || urlParams.get("q") || "";
 
     if (query) {
       return this._splitSearchQuery(query);
@@ -144,13 +154,17 @@ export class GMapsScraper extends BaseScraper {
   extractWebsiteUrl(rawHtml) {
     if (!rawHtml) return "";
 
+    const acceptWebsite = (candidate) =>
+      candidate && isValidCompanyUrl(candidate, "dasoertliche.de") ? cleanCompanyUrl(candidate) : "";
+
     const doc = parseHtml(rawHtml);
 
     if (doc) {
-      const wwwLink = doc.querySelector(".hitlnk_www, .hitlnk_homepage, a.hitlnk_www_detail, a.website_link");
-      if (wwwLink) {
+      const wwwLinks = doc.querySelectorAll(".hitlnk_www, .hitlnk_homepage, a.hitlnk_www_detail, a.website_link");
+      for (const wwwLink of wwwLinks) {
         const href = wwwLink.getAttribute("href") || wwwLink.getAttribute("data-href") || "";
-        if (href && !href.includes("dasoertliche.de")) return href;
+        const valid = acceptWebsite(href);
+        if (valid) return valid;
       }
 
       const allLinks = doc.querySelectorAll("a");
@@ -162,31 +176,38 @@ export class GMapsScraper extends BaseScraper {
             text.includes("webseite") ||
             text.includes("homepage") ||
             text.includes("www")) &&
-          href.startsWith("http") &&
-          !href.includes("dasoertliche.de")
+          href.startsWith("http")
         ) {
-          return href;
+          const valid = acceptWebsite(href);
+          if (valid) return valid;
         }
       }
     }
 
     const urlMatch =
-      rawHtml.match(/class="[^"]*(?:www|homepage|website)[^"]*"[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"/i) ||
-      rawHtml.match(/href="(https?:\/\/(?!www\.dasoertliche\.de)[^"]+)"[^>]*class="[^"]*(?:www|homepage|website)[^"]*"/i);
-    if (urlMatch) return urlMatch[1];
+      rawHtml.match(/class="[^"]*(?:www|homepage|website)[^"]*"[^>]*href="(https?:\/\/[^"]+)"/i) ||
+      rawHtml.match(/href="(https?:\/\/[^"]+)"[^>]*class="[^"]*(?:www|homepage|website)[^"]*"/i);
+    if (urlMatch) {
+      const valid = acceptWebsite(urlMatch[1]);
+      if (valid) return valid;
+    }
 
     if (doc) {
       const detailContent = doc.querySelector(".detail, .detailblock, #detail, .detail_links");
       if (detailContent) {
-        const extLink = detailContent.querySelector('a[href^="http"]:not([href*="dasoertliche.de"])');
-        if (extLink) return extLink.getAttribute("href");
+        for (const extLink of detailContent.querySelectorAll('a[href^="http"]')) {
+          const valid = acceptWebsite(extLink.getAttribute("href") || "");
+          if (valid) return valid;
+        }
       }
     }
 
-    const genericLink = rawHtml.match(
-      /<a[^>]*href="(https?:\/\/(?!www\.dasoertliche\.de|www\.google|schema\.org)[^"]+)"[^>]*>(?:[^<]*(?:website|webseite|homepage|zur webseite)[^<]*)<\/a>/i
-    );
-    if (genericLink) return genericLink[1];
+    for (const m of rawHtml.matchAll(
+      /<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>(?:[^<]*(?:website|webseite|homepage|zur webseite)[^<]*)<\/a>/gi
+    )) {
+      const valid = acceptWebsite(m[1]);
+      if (valid) return valid;
+    }
 
     return "";
   }
@@ -262,7 +283,7 @@ export class GMapsScraper extends BaseScraper {
         ? phoneEl.getAttribute("href").replace(/^tel:/i, "")
         : phoneEl.getAttribute("aria-label") || phoneEl.textContent || ""
       : "";
-    const phone = rawPhone.replace(/^(?:Telefon|Phone)\s*:\s*/i, "").trim();
+    const phone = normalizePhoneCandidate(rawPhone);
 
     if (!company && !website) return null;
     return {
@@ -308,9 +329,9 @@ export class GMapsScraper extends BaseScraper {
     let phone = "";
     if (inlinePhoneEl) {
       const telHref = inlinePhoneEl.getAttribute && inlinePhoneEl.getAttribute("href");
-      phone = telHref && telHref.startsWith("tel:")
-        ? telHref.replace(/^tel:/i, "").trim()
-        : (inlinePhoneEl.textContent || "").trim();
+      const rawPhone =
+        telHref && /^tel:/i.test(telHref) ? telHref.replace(/^tel:/i, "") : inlinePhoneEl.textContent || "";
+      phone = normalizePhoneCandidate(rawPhone);
     }
 
     const explicitAddrEl = container.querySelector && container.querySelector("[data-item-id='address']");
@@ -399,20 +420,18 @@ export class GMapsScraper extends BaseScraper {
             !email && (!website || !address || !/\b\d{4,5}\b/.test(address) || !phone);
 
           if (needsDetailPanel && cardInfo.clickTarget && typeof cardInfo.clickTarget.click === "function") {
+            const normName = (s) => (s || "").replace(/\s+/g, " ").trim().toLowerCase();
+            const expectedName = normName(cardInfo.company);
             cardInfo.clickTarget.click();
             await waitForElement(
               () => {
-                const h = document.querySelector("h1.DUwDvf, [role='main'] h1");
-                const panelAuth = document.querySelector('a[data-item-id="authority"]');
-                return (h && h.textContent.trim().toLowerCase() === cardInfo.company.toLowerCase()) || panelAuth;
+                const h = document.querySelector("h1.DUwDvf, h1.fontHeadlineLarge, [role='main'] h1");
+                return h && normName(h.textContent) === expectedName ? h : null;
               },
               1500
             );
             const panelInfo = this.extractActiveGoogleMapsPanel(document);
-            if (
-              panelInfo &&
-              (!panelInfo.company || panelInfo.company.toLowerCase() === cardInfo.company.toLowerCase())
-            ) {
+            if (panelInfo && panelInfo.company && normName(panelInfo.company) === expectedName) {
               website = website || panelInfo.website;
               address = address || panelInfo.address;
               phone = phone || panelInfo.phone;
@@ -494,7 +513,7 @@ export class GMapsScraper extends BaseScraper {
       const address = addressElem ? addressElem.textContent.trim().replace(/\s+/g, " ") : "";
 
       const phoneElem = hit.querySelector(".phoneblock");
-      const phone = phoneElem ? phoneElem.textContent.trim().replace(/\s+/g, " ") : "";
+      const phone = phoneElem ? normalizePhoneCandidate(phoneElem.textContent) : "";
 
       if (href) {
         const detailUrl = resolveHref(href, "https://www.dasoertliche.de");
@@ -504,7 +523,7 @@ export class GMapsScraper extends BaseScraper {
         await sleep(Math.random() * 80 + 20);
 
         let email = extractEmailFromHtml(hit.innerHTML, "dasoertliche.de");
-        let websiteUrl = "";
+        let websiteUrl = this.extractWebsiteUrl(hit.innerHTML);
 
         if (!email) {
           const detailResp = await chrome.runtime.sendMessage({
@@ -514,7 +533,7 @@ export class GMapsScraper extends BaseScraper {
           if (detailResp && detailResp.success) {
             const rawHtml = detailResp.text;
             email = extractEmailFromHtml(rawHtml, "dasoertliche.de");
-            websiteUrl = this.extractWebsiteUrl(rawHtml);
+            websiteUrl = this.extractWebsiteUrl(rawHtml) || websiteUrl;
 
             if (!email && websiteUrl) {
               email = await this.fallbackDeepEmailLookup(websiteUrl, "GMaps");
@@ -583,8 +602,14 @@ export class GMapsScraper extends BaseScraper {
       )}&ci=${encodeURIComponent(city)}&form_name=search_nat`;
     }
 
+    const visitedPageUrls = new Set();
     while (this.currentPageUrl && this.canContinue()) {
       if (!(await this.waitIfPaused())) return;
+      if (visitedPageUrls.has(this.currentPageUrl)) {
+        console.log("[DasÖrtliche] Pagination reached already-visited URL, stopping.");
+        break;
+      }
+      visitedPageUrls.add(this.currentPageUrl);
 
       console.log(`[DasÖrtliche] Fetching list page: ${this.currentPageUrl}`);
 
@@ -602,10 +627,14 @@ export class GMapsScraper extends BaseScraper {
 
       const ortsLink = doc.querySelector('a[href*="zvo_ok=1"]');
       if (ortsLink && !doc.querySelector(".hit")) {
-        this.currentPageUrl = resolveHref(
+        const nextUrl = resolveHref(
           decodeHtmlEntities(ortsLink.getAttribute("href")),
           "https://www.dasoertliche.de"
         );
+        if (!nextUrl || visitedPageUrls.has(nextUrl)) {
+          break;
+        }
+        this.currentPageUrl = nextUrl;
         continue;
       }
 
@@ -615,13 +644,14 @@ export class GMapsScraper extends BaseScraper {
         dasOertlicheSawHits = true;
       }
 
-      const pendingHits = hitsArray.slice(this.currentHitStartIndex);
+      const hitBaseOffset = this.currentHitStartIndex;
+      const pendingHits = hitsArray.slice(hitBaseOffset);
       const batchResult = await this.processBatch(pendingHits, {
         batchSize: this.BATCH_SIZE,
         adaptiveRemaining: true,
         onChunkStart: async (relativeIdx) => {
+          this.currentHitStartIndex = hitBaseOffset + relativeIdx;
           if (this.isPaused) {
-            this.currentHitStartIndex = this.currentHitStartIndex + relativeIdx;
             await this.saveSession({}, false);
           }
         },
@@ -635,14 +665,17 @@ export class GMapsScraper extends BaseScraper {
       this.currentHitStartIndex = 0;
 
       const nextPageLink =
-        doc.querySelector('.paging a[title*="chsten"]') ||
-        Array.from(doc.querySelectorAll(".paging a")).find((a) => a.textContent.trim() === "›");
+        doc.querySelector('.paging a[title*="chsten"], .paging a[rel="next"]') ||
+        Array.from(doc.querySelectorAll(".paging a")).find((a) =>
+          ["›", "»"].includes((a.textContent || "").trim())
+        );
 
       if (nextPageLink) {
-        this.currentPageUrl = resolveHref(
+        const nextUrl = resolveHref(
           decodeHtmlEntities(nextPageLink.getAttribute("href")),
           "https://www.dasoertliche.de"
         );
+        this.currentPageUrl = nextUrl && !visitedPageUrls.has(nextUrl) ? nextUrl : null;
       } else {
         this.currentPageUrl = null;
       }

@@ -192,8 +192,10 @@ export function extractAddressFromDoc(doc) {
     '[class*="location-text"]',
     '[class*="locationText"]',
     '[class*="standort"]',
+    '[class*="arbeitsort"]',
+    '[class*="einsatzort"]',
     '[class*="city"]',
-    '[class*="ort"]',
+    '[class="ort"]',
     '[data-testid*="location"]',
     '[data-testid*="address"]',
   ];
@@ -207,88 +209,101 @@ export function extractAddressFromDoc(doc) {
   return "";
 }
 
+export function normalizePhoneCandidate(raw) {
+  if (!raw) return "";
+  const candidate = decodeHtmlEntities(String(raw))
+    .replace(/^(?:telefon|t[eé]l[eé]phone|tel|fon|phone|mobil|mobile|anrufen)\b[.:]*\s*/i, "")
+    .replace(/\s*gratis anrufen!?\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!candidate || /^(?:null|undefined|none|n\/a|-+|k\.?\s*a\.?)$/i.test(candidate)) return "";
+  const digits = candidate.replace(/\D/g, "");
+  return digits.length >= 6 ? candidate : "";
+}
+
 export function extractPhoneFromHtml(html) {
   if (!html) return "";
   for (const m of html.matchAll(/href=["']tel:([^"'?<>]+)/gi)) {
-    const candidate = decodeHtmlEntities(m[1]).replace(/\s+/g, " ").trim();
-    if (!candidate || /^(?:null|undefined|none|n\/a|-+)$/i.test(candidate)) continue;
-    const digits = candidate.replace(/\D/g, "");
-    if (digits.length >= 6) {
-      return candidate;
-    }
+    const cleaned = normalizePhoneCandidate(m[1]);
+    if (cleaned) return cleaned;
   }
   return "";
+}
+
+const IGNORED_COMPANY_DOMAINS = [
+  "facebook.com", "instagram.com", "linkedin.com", "xing.com", "xing.de",
+  "twitter.com", "x.com", "youtube.com", "tiktok.com", "pinterest.com", "vimeo.com",
+  "google.com", "google.de", "goo.gl", "maps.app.goo.gl", "apple.com", "kununu.com", "glassdoor.de", "glassdoor.com",
+  "play.google.com", "apps.apple.com", "whatsapp.com", "t.me",
+  "bit.ly", "lnkd.in", "t.co",
+  "cookiebot.com", "usercentrics.eu", "consentmanager.net", "onetrust.com",
+  "trustpilot.com", "provenexpert.com", "fonts.googleapis.com", "w3.org", "schema.org", "creativecommons.org",
+  "arbeitsagentur.de", "ausbildung.de", "aubi-plus.de", "azubi.de", "meinpraktikum.de",
+  "praktikum.de", "praktikum.info", "azubiyo.de", "schuelerkarriere.de", "einstieg.com",
+  "planet-beruf.de", "jobware.de", "kimeta.de", "monster.de", "heyjobs.co",
+  "dasoertliche.de", "stepstone.de", "indeed.com", "indeed.de", "stellenanzeigen.de",
+  "talent.com", "jooble.org", "adzuna.de",
+];
+
+function normalizeCandidateUrl(urlStr) {
+  if (!urlStr || typeof urlStr !== "string") return "";
+  let trimmed = decodeHtmlEntities(urlStr).trim();
+  const openCount = (trimmed.match(/\(/g) || []).length;
+  const closeCount = (trimmed.match(/\)/g) || []).length;
+  if (closeCount > openCount) {
+    trimmed = trimmed.replace(/\)+$/, "");
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    trimmed = "https://" + trimmed.replace(/^\/\//, "");
+  }
+  return trimmed;
+}
+
+export function isValidCompanyUrl(urlStr, currentHost = "") {
+  try {
+    const normalized = normalizeCandidateUrl(urlStr);
+    const parsed = new URL(normalized);
+    if (!["http:", "https:"].includes(parsed.protocol)) return false;
+    const host = parsed.hostname.toLowerCase();
+    const cleanHost = (currentHost || "").replace(/^www\./i, "").toLowerCase();
+    if (cleanHost && (host === cleanHost || host.endsWith("." + cleanHost))) return false;
+    if (IGNORED_COMPANY_DOMAINS.some((d) => host === d || host.endsWith("." + d))) return false;
+    if (/(?:hinweisdsgvo|datenschutz|privacy-policy|cookie-richtlinie)/i.test(parsed.pathname || "")) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function cleanCompanyUrl(urlStr) {
+  try {
+    const normalized = normalizeCandidateUrl(urlStr);
+    const parsed = new URL(normalized);
+    [
+      "utm_source",
+      "utm_medium",
+      "utm_campaign",
+      "utm_term",
+      "utm_content",
+      "ref",
+      "fbclid",
+      "gclid",
+      "yclid",
+      "mc_cid",
+      "mc_eid",
+    ].forEach((p) => parsed.searchParams.delete(p));
+    const search = parsed.search || "";
+    return parsed.origin + (parsed.pathname === "/" && !search ? "" : parsed.pathname + search);
+  } catch {
+    return urlStr;
+  }
 }
 
 export function extractWebsiteFromDoc(doc, currentHost = "") {
   if (!doc) return "";
 
-  const IGNORED_DOMAINS = [
-    "facebook.com", "instagram.com", "linkedin.com", "xing.com", "xing.de",
-    "twitter.com", "x.com", "youtube.com", "tiktok.com", "pinterest.com", "vimeo.com",
-    "google.com", "google.de", "apple.com", "kununu.com", "glassdoor.de", "glassdoor.com",
-    "play.google.com", "apps.apple.com", "whatsapp.com", "t.me",
-    "bit.ly", "lnkd.in", "t.co",
-    "cookiebot.com", "usercentrics.eu", "consentmanager.net", "onetrust.com",
-    "trustpilot.com", "provenexpert.com", "fonts.googleapis.com", "w3.org", "schema.org", "creativecommons.org",
-    "arbeitsagentur.de", "ausbildung.de", "aubi-plus.de", "azubi.de", "meinpraktikum.de",
-    "praktikum.de", "praktikum.info", "azubiyo.de", "schuelerkarriere.de", "einstieg.com",
-    "planet-beruf.de", "jobware.de", "kimeta.de", "monster.de", "heyjobs.co",
-    "dasoertliche.de", "stepstone.de", "indeed.com", "indeed.de", "stellenanzeigen.de",
-    "talent.com", "jooble.org", "adzuna.de",
-  ];
-
-  function normalizeCandidateUrl(urlStr) {
-    if (!urlStr || typeof urlStr !== "string") return "";
-    let trimmed = urlStr.trim();
-    const openCount = (trimmed.match(/\(/g) || []).length;
-    const closeCount = (trimmed.match(/\)/g) || []).length;
-    if (closeCount > openCount) {
-      trimmed = trimmed.replace(/\)+$/, "");
-    }
-    if (!/^https?:\/\//i.test(trimmed)) {
-      trimmed = "https://" + trimmed.replace(/^\/\//, "");
-    }
-    return trimmed;
-  }
-
-  function isValidCompanyUrl(urlStr) {
-    try {
-      const normalized = normalizeCandidateUrl(urlStr);
-      const parsed = new URL(normalized);
-      if (!["http:", "https:"].includes(parsed.protocol)) return false;
-      const host = parsed.hostname.toLowerCase();
-      if (currentHost && (host === currentHost || host.endsWith("." + currentHost))) return false;
-      if (IGNORED_DOMAINS.some((d) => host === d || host.endsWith("." + d))) return false;
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function cleanUrl(urlStr) {
-    try {
-      const normalized = normalizeCandidateUrl(urlStr);
-      const parsed = new URL(normalized);
-      [
-        "utm_source",
-        "utm_medium",
-        "utm_campaign",
-        "utm_term",
-        "utm_content",
-        "ref",
-        "fbclid",
-        "gclid",
-        "yclid",
-        "mc_cid",
-        "mc_eid",
-      ].forEach((p) => parsed.searchParams.delete(p));
-      const search = parsed.search || "";
-      return parsed.origin + (parsed.pathname === "/" && !search ? "" : parsed.pathname + search);
-    } catch {
-      return urlStr;
-    }
-  }
+  const isAllowed = (urlStr) => isValidCompanyUrl(urlStr, currentHost);
+  const cleanUrl = cleanCompanyUrl;
 
   const scripts = doc.querySelectorAll('script[type="application/ld+json"]');
   for (const script of scripts) {
@@ -304,11 +319,11 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
             : null);
         if (org) {
           const candidate = org.sameAs || org.url;
-          if (candidate && typeof candidate === "string" && isValidCompanyUrl(candidate)) {
+          if (candidate && typeof candidate === "string" && isAllowed(candidate)) {
             return cleanUrl(candidate);
           }
           if (Array.isArray(candidate)) {
-            const valid = candidate.find((u) => typeof u === "string" && isValidCompanyUrl(u));
+            const valid = candidate.find((u) => typeof u === "string" && isAllowed(u));
             if (valid) return cleanUrl(valid);
           }
         }
@@ -335,7 +350,7 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
       aria.includes("webseite") ||
       aria.includes("homepage");
 
-    if (isWebsiteLabel && isValidCompanyUrl(href)) {
+    if (isWebsiteLabel && isAllowed(href)) {
       return cleanUrl(href);
     }
   }
@@ -354,7 +369,7 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
     const el = doc.querySelector(sel);
     if (el) {
       const href = el.getAttribute("href") || "";
-      if (isValidCompanyUrl(href)) return cleanUrl(href);
+      if (isAllowed(href)) return cleanUrl(href);
     }
   }
 
@@ -375,7 +390,7 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
       const extLinks = container.querySelectorAll("a[href^='http']");
       for (const a of extLinks) {
         const href = a.getAttribute("href") || "";
-        if (isValidCompanyUrl(href)) return cleanUrl(href);
+        if (isAllowed(href)) return cleanUrl(href);
       }
     }
   }
@@ -387,7 +402,7 @@ export function extractWebsiteFromDoc(doc, currentHost = "") {
     if (/(?:hinweisdsgvo|datenschutz|privacy-policy|cookie-richtlinie)/i.test(href) || /datenschutz|privacy/i.test(text)) {
       continue;
     }
-    if (isValidCompanyUrl(href)) return cleanUrl(href);
+    if (isAllowed(href)) return cleanUrl(href);
   }
 
   return "";

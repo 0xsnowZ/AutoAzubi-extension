@@ -198,8 +198,10 @@ export async function bindPopup() {
     }
   }
 
-  function updateProgress() {
-    const percent = computeProgressPercent(countDisplay.innerText, limitInput.value);
+  function updateProgress(overrideCount = null) {
+    const rawCount =
+      overrideCount !== null && overrideCount !== undefined ? overrideCount : countDisplay.innerText;
+    const percent = computeProgressPercent(rawCount, limitInput.value);
     if (progressRing) {
       const circumference = 364.42;
       const offset = circumference - (percent / 100) * circumference;
@@ -220,12 +222,17 @@ export async function bindPopup() {
 
   function animateCount(el, to) {
     if (!el) return;
+    if (el._countTimer && el._targetCount === to) return;
     if (el._countTimer) {
       clearInterval(el._countTimer);
       el._countTimer = null;
     }
+    el._targetCount = to;
     const from = parseInt(el.innerText) || 0;
-    if (from === to) return;
+    if (from === to) {
+      el._targetCount = null;
+      return;
+    }
     const duration = 400;
     const steps = Math.min(Math.abs(to - from), 20);
     const stepTime = duration / steps;
@@ -238,6 +245,7 @@ export async function bindPopup() {
         el.innerText = to;
         clearInterval(el._countTimer);
         el._countTimer = null;
+        el._targetCount = null;
         if (el === countDisplay && to > from) {
           for (const m of milestones) {
             if (to >= m && from < m && m > lastMilestoneFired) {
@@ -643,7 +651,7 @@ export async function bindPopup() {
       });
     }
 
-    sendMessageToTab({ action: "updateLimit", limit: newLimit }, () => {});
+    sendMessageToTab({ action: "updateLimit", limit: newLimit }, () => { });
   }
 
   function refreshCurrentTabOffers() {
@@ -654,11 +662,19 @@ export async function bindPopup() {
         totalDisplay.innerText = response.total;
         updateProgress();
       }
+      if (
+        response.runLimit &&
+        (response.isScraping || response.isPaused) &&
+        String(limitInput.value) !== String(response.runLimit)
+      ) {
+        limitInput.value = response.runLimit;
+        if (gmapsLimitInput) gmapsLimitInput.value = String(response.runLimit);
+      }
       if (response.scrapedCount !== undefined) {
         const displayCount =
           response.runLimit && response.runCount !== undefined ? response.runCount : response.scrapedCount;
         countDisplay.innerText = displayCount;
-        updateProgress();
+        updateProgress(displayCount);
       }
       if (response.isScraping) {
         updateUI(response.isPaused ? "paused" : "running");
@@ -755,11 +771,15 @@ export async function bindPopup() {
           if (response.total !== undefined && response.total !== null) {
             totalDisplay.innerText = response.total;
           }
+          if (response.runLimit && String(limitInput.value) !== String(response.runLimit)) {
+            limitInput.value = response.runLimit;
+            if (gmapsLimitInput) gmapsLimitInput.value = String(response.runLimit);
+          }
           if (response.scrapedCount !== undefined) {
             const displayCount =
               response.runLimit && response.runCount !== undefined ? response.runCount : response.scrapedCount;
             countDisplay.innerText = displayCount;
-            updateProgress();
+            updateProgress(displayCount);
           }
           updateUI(response.isPaused ? "paused" : "running");
         } else {
@@ -1066,7 +1086,7 @@ export async function bindPopup() {
     }
 
     const lockState = await new Promise((resolve) => {
-      chrome.storage.local.get(["isScraping", "activeTabId", "activePortal"], resolve);
+      chrome.storage.local.get(["scrapedData", "isScraping", "activeTabId", "activePortal"], resolve);
     });
 
     if (lockState && lockState.isScraping && lockState.activeTabId && lockState.activeTabId !== currTab.id) {
@@ -1095,14 +1115,49 @@ export async function bindPopup() {
       }
     }
 
-    sendMessageToTab({ action: "start", limit, perRunLimit: true, tabId: currTab.id, settings: getSettings() }, (response) => {
-      if (response && response.status === "started") {
-        updateUI("running");
-      } else if (!response) {
-        statusText.innerText = i18n[currentLang]["refreshPage"];
-        showToast(toastContainer, i18n[currentLang]["refreshPage"], "warning");
+    const portalForTab = detectPortalFromUrl(currTab.url)?.label || activePortalLabel || "";
+    const existingLeads = Array.isArray(lockState?.scrapedData) ? lockState.scrapedData : [];
+    const existingPortalCount = portalForTab
+      ? existingLeads.filter((d) => d && d.source === portalForTab).length
+      : 0;
+
+    let effectiveLimit = limit;
+    if (existingPortalCount > 0 && effectiveLimit <= existingPortalCount) {
+      effectiveLimit = existingPortalCount + limit;
+      limitInput.value = String(effectiveLimit);
+      if (gmapsLimitInput) gmapsLimitInput.value = String(effectiveLimit);
+      chrome.storage.local.set({ targetLimit: effectiveLimit });
+      if (portalForTab) {
+        chrome.storage.local.get(["portalLimits"], (res) => {
+          const limits = (res && res.portalLimits) || {};
+          const key = portalForTab.toLowerCase().replace(/[^a-z]/g, "");
+          limits[key] = effectiveLimit;
+          chrome.storage.local.set({ portalLimits: limits });
+        });
       }
-    });
+    }
+
+    sendMessageToTab(
+      { action: "start", limit: effectiveLimit, perRunLimit: false, tabId: currTab.id, settings: getSettings() },
+      (response) => {
+        if (response && response.status === "started") {
+          if (countDisplay) {
+            if (countDisplay._countTimer) {
+              clearInterval(countDisplay._countTimer);
+              countDisplay._countTimer = null;
+            }
+            countDisplay._targetCount = null;
+            countDisplay.innerText = String(existingPortalCount);
+          }
+          updateProgress(existingPortalCount);
+          chrome.storage.local.set({ lastDisplayCount: existingPortalCount });
+          updateUI("running");
+        } else if (!response) {
+          statusText.innerText = i18n[currentLang]["refreshPage"];
+          showToast(toastContainer, i18n[currentLang]["refreshPage"], "warning");
+        }
+      }
+    );
   });
 
   pauseBtn.addEventListener("click", () => {
@@ -1338,13 +1393,21 @@ export async function bindPopup() {
             : request.portalCount !== undefined
               ? request.portalCount
               : request.count;
+        const isEditingLimit =
+          typeof document !== "undefined" &&
+          (document.activeElement === limitInput || document.activeElement === gmapsLimitInput);
+        if (request.runLimit && !isEditingLimit && String(limitInput.value) !== String(request.runLimit)) {
+          limitInput.value = request.runLimit;
+          if (gmapsLimitInput) gmapsLimitInput.value = String(request.runLimit);
+        }
         animateCount(countDisplay, displayCount);
-        PopupMetrics.updateMetrics(displayCount || 0);
+        const sessionCount = request.runCount !== undefined ? request.runCount : displayCount;
+        PopupMetrics.updateMetrics(displayCount || 0, sessionCount || 0);
         activityLog.classList.remove("throttling");
         if (request.currentTitle) {
           activityLog.innerText = _decodeEntities(request.currentTitle);
         }
-        setTimeout(updateProgress, 420);
+        updateProgress(displayCount);
         downloadExcelBtn.disabled = false;
         if (copyEmailsBtn) copyEmailsBtn.disabled = false;
         updatePreviewFromStorage();
@@ -1356,7 +1419,12 @@ export async function bindPopup() {
           : request.portalCount !== undefined
             ? request.portalCount
             : request.count;
+      if (request.runLimit && String(limitInput.value) !== String(request.runLimit)) {
+        limitInput.value = request.runLimit;
+        if (gmapsLimitInput) gmapsLimitInput.value = String(request.runLimit);
+      }
       animateCount(countDisplay, displayCount);
+      updateProgress(displayCount);
       activityLog.classList.remove("throttling");
       if (!(request.early || request.empty || request.selectorDrift)) {
         fireConfetti();
@@ -1367,8 +1435,9 @@ export async function bindPopup() {
       downloadExcelBtn.disabled = false;
       if (copyEmailsBtn) copyEmailsBtn.disabled = false;
       const count = displayCount || 0;
+      const sessionCount = request.runCount !== undefined ? request.runCount : count;
       chrome.storage.local.set({ lastDisplayCount: count });
-      PopupMetrics.saveFinalMetrics(count);
+      PopupMetrics.saveFinalMetrics(count, sessionCount);
       if (request.selectorDrift && count === 0) {
         showToast(
           toastContainer,

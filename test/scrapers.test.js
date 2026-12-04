@@ -2,7 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { extractEmailFromHtml } from "../src/core/email.js";
-import { extractCompanyFromDoc, extractPhoneFromHtml, extractWebsiteFromDoc } from "../src/core/extractors.js";
+import {
+  extractAddressFromDoc,
+  extractCompanyFromDoc,
+  extractPhoneFromHtml,
+  extractWebsiteFromDoc,
+  normalizePhoneCandidate,
+} from "../src/core/extractors.js";
 import { ArbeitsagenturScraper } from "../src/scrapers/arbeitsagentur.js";
 import { AusbildungScraper } from "../src/scrapers/ausbildung.js";
 import { AubiPlusScraper } from "../src/scrapers/aubiplus.js";
@@ -426,6 +432,224 @@ test("Regressions - email decoding, website query preservation, GMaps multi-word
     assert.equal(extracted.address, "Am Bahnhof 5, 10115 Berlin");
     assert.equal(extracted.jobTitle, "Mechatroniker (m/w/d)");
   } finally {
+    global.document = prevDoc;
+  }
+});
+
+test("Regressions - Arbeitsagentur company/street/website/phone/mailto & async SPA card swap", async () => {
+  const aa = new ArbeitsagenturScraper();
+  const prevDoc = global.document;
+  try {
+    // 1. Company name containing 'str'/'tor' + digits must not be misclassified as street,
+    //    encoded mailto (%40) must decode, label phone ("Telefon") must be rejected, and noisy links skipped.
+    const edgeDoc = parseHTML(`
+      <html><body>
+        <h1 id="detail-kopfbereich-titel">Koch (m/w/d)</h1>
+        <div id="detail-bewerbung-adresse">Gastro 24 GmbH<br>Motorweg 10<br>10115 Berlin<br>Deutschland</div>
+        <a id="detail-bewerbung-mail" href="mailto:bewerbung%40gastro24-demo.de">Mail</a>
+        <div id="detail-bewerbung-telefon-label">Telefon</div>
+        <div class="detail-bewerbung">
+          <a href="https://www.arbeitsagentur.de/hinweisdsgvo">Datenschutz</a>
+          <a href="https://www.facebook.com/gastro24">Facebook</a>
+          <a href="https://www.gastro24-demo.de/?utm_source=ba">Website</a>
+        </div>
+      </body></html>
+    `);
+    global.document = edgeDoc.document;
+    const extracted = aa.extractInfo();
+    assert.equal(extracted.company, "Gastro 24 GmbH");
+    assert.equal(extracted.address, "Motorweg 10, 10115 Berlin");
+    assert.equal(extracted.email, "bewerbung@gastro24-demo.de");
+    assert.equal(extracted.phone, "");
+    assert.equal(extracted.link, "https://www.gastro24-demo.de");
+    assert.equal(extracted.jobTitle, "Koch (m/w/d)");
+
+    // 2. Active-card fallback does not copy jobTitle into company
+    const titleOnlyDoc = parseHTML(`
+      <html><body>
+        <div id="ergebnisliste-item-0" class="active">
+          <h2>Bürokaufmann (m/w/d)</h2>
+        </div>
+        <div id="detail-kopfbereich-titel">Bürokaufmann (m/w/d)</div>
+        <a id="detail-bewerbung-mail" href="mailto:hr@buero-demo.de">Mail</a>
+      </body></html>
+    `);
+    global.document = titleOnlyDoc.document;
+    const fallbackRes = aa.extractInfo();
+    assert.equal(fallbackRes.company, "Unknown");
+    assert.equal(fallbackRes.jobTitle, "Bürokaufmann (m/w/d)");
+
+    // 3. Async SPA panel update on card 1 does not read stale card 0 email
+    const spaParsed = parseHTML(`
+      <html><body>
+        <div id="ergebnisliste-item-0">Card 0</div>
+        <div id="ergebnisliste-item-1">Card 1</div>
+        <h1 id="detail-kopfbereich-titel">Role 0</h1>
+        <div id="agdarstellung-arbeitgeber">Alpha GmbH</div>
+        <a id="detail-bewerbung-mail" href="mailto:jobs@alpha-demo.de">jobs@alpha-demo.de</a>
+      </body></html>
+    `);
+    const { document: spaDoc, window: spaWin } = spaParsed;
+    global.document = spaDoc;
+    const prevMO = global.MutationObserver;
+    global.MutationObserver = spaWin.MutationObserver;
+    spaDoc.getElementById("ergebnisliste-item-1").addEventListener("click", () => {
+      setTimeout(() => {
+        spaDoc.getElementById("detail-kopfbereich-titel").textContent = "Role 1";
+        spaDoc.getElementById("agdarstellung-arbeitgeber").textContent = "Beta GmbH";
+        const mailEl = spaDoc.getElementById("detail-bewerbung-mail");
+        mailEl.setAttribute("href", "mailto:jobs@beta-demo.de");
+        mailEl.textContent = "jobs@beta-demo.de";
+      }, 35);
+    });
+    const spaScraper = new ArbeitsagenturScraper();
+    spaScraper.filtersApplied = true;
+    try {
+      await spaScraper.start(2, true, 51);
+      assert.deepEqual(
+        spaScraper.scrapedData.map((d) => ({ company: d.company, email: d.email })),
+        [
+          { company: "Alpha GmbH", email: "jobs@alpha-demo.de" },
+          { company: "Beta GmbH", email: "jobs@beta-demo.de" },
+        ]
+      );
+    } finally {
+      global.MutationObserver = prevMO;
+    }
+  } finally {
+    global.document = prevDoc;
+  }
+});
+
+test("Regressions - Azubi trailing-slash links, AubiPlus phone/resume/contact & Azubi/Ausbildung reset", async () => {
+  // 1. Azubi link regex handles trailing slashes & hash fragments, and reset() clears SPA state
+  const azubi = new AzubiScraper();
+  const linkDoc = parseHTML(`
+    <a href="https://www.azubi.de/ausbildungsplatz/12345-elektroniker/">Link 1</a>
+    <a href="/ausbildung/stellenanzeige/999/#bewerbung">Link 2</a>
+    <a href="/ausbildungsplatz/">Invalid root</a>
+  `);
+  assert.deepEqual(azubi.extractJobLinksFromDoc(linkDoc.document), [
+    "https://www.azubi.de/ausbildungsplatz/12345-elektroniker/",
+    "https://www.azubi.de/ausbildung/stellenanzeige/999/",
+  ]);
+  azubi.baseUrl = "https://www.azubi.de/old";
+  azubi.page = 5;
+  azubi.processedLinks.add("https://www.azubi.de/ausbildungsplatz/12345-elektroniker");
+  azubi.dryPageCount = 3;
+  azubi.reset();
+  assert.equal(azubi.baseUrl, "");
+  assert.equal(azubi.page, 1);
+  assert.equal(azubi.processedLinks.size, 0);
+  assert.equal(azubi.dryPageCount, 0);
+
+  const ausb = new AusbildungScraper();
+  ausb.baseUrl = "https://www.ausbildung.de/old";
+  ausb.page = 4;
+  ausb.processedLinks.add("https://www.ausbildung.de/stellen/abc");
+  ausb.reset();
+  assert.equal(ausb.baseUrl, "");
+  assert.equal(ausb.page, 1);
+  assert.equal(ausb.processedLinks.size, 0);
+
+  // 2. Shared extractAddressFromDoc rejects '[class*="ort"]' false-positive classes (e.g., support/report)
+  const noiseAddrDoc = parseHTML(`<div class="support-banner">Support erreichen</div><p class="report-note">Meldung</p>`);
+  assert.equal(extractAddressFromDoc(noiseAddrDoc.document), "");
+
+  // 3. AubiPlus phone placeholder validation + normalizePhoneCandidate
+  assert.equal(normalizePhoneCandidate("Telefon: -"), "");
+  assert.equal(normalizePhoneCandidate("k. A."), "");
+  assert.equal(normalizePhoneCandidate("Tel.: +49 40 555666"), "+49 40 555666");
+
+  // 4. AubiPlus failed mid-run resume fetch does not silently fall back to page 1
+  const aubi = new AubiPlusScraper();
+  aubi.currentPage = 3;
+  aubi.currentPageUrl = "https://www.aubi-plus.de/suche?page=3";
+  const prevFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 503 });
+  try {
+    await aubi.start(5, false, 61, { _isResuming: true });
+    assert.equal(aubi.scrapedData.length, 0);
+  } finally {
+    global.fetch = prevFetch;
+  }
+});
+
+test("Regressions - GMaps kw/ci parsing, extractWebsiteUrl domain filtering, hit offset & panel safety", async () => {
+  const scraper = new GMapsScraper();
+
+  // 1. Direct dasoertliche.de/?kw=...&ci=... and Maps ?q=... parsing
+  const prevWindow = global.window;
+  const prevDoc = global.document;
+  try {
+    global.window = {
+      location: {
+        href: "https://www.dasoertliche.de/?kw=B%C3%A4cker&ci=K%C3%B6ln",
+        search: "?kw=B%C3%A4cker&ci=K%C3%B6ln",
+        pathname: "/",
+      },
+    };
+    assert.deepEqual(scraper.extractKwAndCity(), { keyword: "Bäcker", city: "Köln" });
+
+    global.window = {
+      location: {
+        href: "https://maps.google.de/?q=Elektriker+Hamburg",
+        search: "?q=Elektriker+Hamburg",
+        pathname: "/",
+      },
+    };
+    assert.deepEqual(scraper.extractKwAndCity(), { keyword: "Elektriker", city: "Hamburg" });
+
+    // 2. extractWebsiteUrl skips facebook/maps/cookie links in .detail and finds company site
+    const noisyDetail = `
+      <div class="detail">
+        <a href="https://consent.cookiebot.com/privacy">Privacy</a>
+        <a href="https://www.google.com/maps/dir/52,13">Route</a>
+        <a href="https://www.facebook.com/handwerk-nord">Facebook</a>
+        <a href="https://www.handwerk-nord-demo.de/?utm_source=dasoertliche">Zur Webseite</a>
+      </div>
+    `;
+    assert.equal(scraper.extractWebsiteUrl(noisyDetail), "https://www.handwerk-nord-demo.de");
+
+    // 3. processHit extracts inline website alongside inline email and strips 'Tel:' prefix
+    const hitDoc = parseHTML(`
+      <div class="hit">
+        <a class="hitlnk_name" href="/detail/1">Metallbau Demo GmbH</a>
+        <address>Hauptstr. 5, 10115 Berlin</address>
+        <div class="phoneblock">Tel: 030 987654</div>
+        <a class="hitlnk_www" href="https://www.metallbau-demo.de">Website</a>
+        <a class="mail" href="mailto:info@metallbau-demo.de">Mail</a>
+      </div>
+    `);
+    scraper.isScraping = true;
+    scraper.targetLimit = 5;
+    await scraper.processHit(hitDoc.document.querySelector(".hit"));
+    assert.equal(scraper.scrapedData.length, 1);
+    assert.equal(scraper.scrapedData[0].website, "https://www.metallbau-demo.de");
+    assert.equal(scraper.scrapedData[0].phone, "030 987654");
+
+    // 4. Google Maps panel mismatch guard ignores stale panel heading
+    const staleDom = parseHTML(`
+      <html><body>
+        <h1 class="DUwDvf">Old Company GmbH</h1>
+        <a data-item-id="authority" href="https://old-company.de">Web</a>
+        <div role="feed">
+          <div role="article">
+            <a class="hfpxzc" aria-label="New Company GmbH" href="/maps/place/New/"></a>
+          </div>
+        </div>
+      </body></html>
+    `);
+    global.document = staleDom.document;
+    global.window = staleDom.window;
+    const gmaps2 = new GMapsScraper();
+    gmaps2.isScraping = true;
+    gmaps2.targetLimit = 5;
+    const found = await gmaps2.scrapeGoogleMapsDom();
+    assert.equal(found, 0);
+    assert.equal(gmaps2.scrapedData.length, 0);
+  } finally {
+    global.window = prevWindow;
     global.document = prevDoc;
   }
 });

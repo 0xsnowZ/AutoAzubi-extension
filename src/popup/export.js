@@ -56,8 +56,9 @@ export function _splitAddress(raw) {
 
 export function _cleanPhone(raw) {
   return (raw || "")
-    .replace(/^Tel\.\s*/i, "")
+    .replace(/^(?:telefon|t[eé]l[eé]phone|tel|fon|phone)\b[.:]*\s*/i, "")
     .replace(/\s*Gratis anrufen!?\s*$/i, "")
+    .replace(/\s+/g, " ")
     .trim();
 }
 

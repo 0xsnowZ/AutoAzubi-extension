@@ -328,6 +328,140 @@ test("Utils - BaseScraper perRunLimit extracts additional leads beyond existing 
   assert.equal(finishMsg.runLimit, 2);
 });
 
+test("Utils - BaseScraper sendProgress emits runCount and runLimit monotonically across pause/resume", async () => {
+  const savedStorage = {
+    scrapedData: [
+      { company: "Prev1", email: "prev1@test.de", source: "TestPortal", sessionId: "old-s" },
+      { company: "Prev2", email: "prev2@test.de", source: "TestPortal", sessionId: "old-s" },
+    ],
+  };
+  const sentMessages = [];
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res = {};
+          list.forEach((k) => { res[k] = savedStorage[k]; });
+          if (cb) cb(res);
+          return Promise.resolve(res);
+        },
+        set: (obj, cb) => {
+          Object.assign(savedStorage, obj);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete savedStorage[k]);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+      },
+    },
+    runtime: {
+      sendMessage: (msg) => {
+        sentMessages.push(msg);
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const scraper = new BaseScraper({ portalSource: "TestPortal" });
+  scraper.scrape = async () => {
+    scraper.sendProgress("Loading page 1...");
+    assert.equal(scraper.addLead({ company: "New1", email: "new1@test.de" }, false), true);
+    scraper.sendProgress("Job 2 · Page 1");
+    await scraper.pause();
+    scraper.resume();
+    scraper.sendProgress("Loading page 2...");
+    assert.equal(scraper.addLead({ company: "New2", email: "new2@test.de" }, false), true);
+    await scraper.finish({ totalChecked: 4 });
+  };
+
+  await scraper.start(2, false, 99, { perRunLimit: true });
+
+  const progressMsgs = sentMessages.filter((m) => m.action === "progress");
+  assert.equal(progressMsgs.length, 5);
+  assert.deepEqual(
+    progressMsgs.map((m) => ({ portal: m.portal, runCount: m.runCount, runLimit: m.runLimit, portalCount: m.portalCount })),
+    [
+      { portal: "TestPortal", runCount: 0, runLimit: 2, portalCount: 2 },
+      { portal: "TestPortal", runCount: 1, runLimit: 2, portalCount: 3 },
+      { portal: "TestPortal", runCount: 1, runLimit: 2, portalCount: 3 },
+      { portal: "TestPortal", runCount: 1, runLimit: 2, portalCount: 3 },
+      { portal: "TestPortal", runCount: 2, runLimit: 2, portalCount: 4 },
+    ]
+  );
+});
+
+test("Utils - BaseScraper continuation (perRunLimit false) continues portalCount and avoids double-counting history", async () => {
+  const savedStorage = {
+    scrapedData: [
+      { company: "Prev1", email: "prev1@test.de", source: "TestPortal", sessionId: "old-s" },
+      { company: "Prev2", email: "prev2@test.de", source: "TestPortal", sessionId: "old-s" },
+    ],
+    scrapingHistory: [{ id: "old-s", portal: "TestPortal", leadsFound: 2, totalChecked: 2, durationMs: 5000 }],
+    lifetimeStats: { totalLeads: 2, totalChecked: 2, sessionsCount: 1, portalStats: { TestPortal: { leads: 2, checked: 2 } } },
+  };
+  const sentMessages = [];
+  global.chrome = {
+    storage: {
+      local: {
+        get: (keys, cb) => {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res = {};
+          list.forEach((k) => { res[k] = savedStorage[k]; });
+          if (cb) cb(res);
+          return Promise.resolve(res);
+        },
+        set: (obj, cb) => {
+          Object.assign(savedStorage, obj);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+        remove: (keys, cb) => {
+          (Array.isArray(keys) ? keys : [keys]).forEach((k) => delete savedStorage[k]);
+          if (cb) cb();
+          return Promise.resolve();
+        },
+      },
+    },
+    runtime: {
+      sendMessage: (msg) => {
+        sentMessages.push(msg);
+        return Promise.resolve();
+      },
+    },
+  };
+
+  const scraper = new BaseScraper({ portalSource: "TestPortal" });
+  scraper.scrape = async () => {
+    scraper.sendProgress("Continuing from existing...");
+    assert.equal(scraper.addLead({ company: "New1", email: "new1@test.de" }, false), true);
+    assert.equal(scraper.addLead({ company: "New2", email: "new2@test.de" }, false), true);
+    assert.equal(scraper.addLead({ company: "New3", email: "new3@test.de" }, false), false);
+    await scraper.finish({ totalChecked: 4 });
+  };
+
+  await scraper.start(4, false, 71, { perRunLimit: false });
+
+  assert.equal(scraper.portalCount, 4);
+  assert.equal(scraper.runCount, 2);
+  assert.equal(scraper.runLimit, null);
+  assert.equal(savedStorage.lastDisplayCount, 4);
+  assert.equal(savedStorage.scrapingHistory[0].leadsFound, 2);
+  assert.equal(savedStorage.lifetimeStats.totalLeads, 4);
+
+  const progressCounts = sentMessages
+    .filter((m) => m.action === "progress")
+    .map((m) => ({ portalCount: m.portalCount, runLimit: m.runLimit }));
+  assert.deepEqual(progressCounts, [
+    { portalCount: 2, runLimit: null },
+    { portalCount: 3, runLimit: null },
+    { portalCount: 4, runLimit: null },
+  ]);
+});
+
 test("Utils - BaseScraper syncs popup lead removals and remote resets during active scrapes", async () => {
   const changeListeners = [];
   let savedStorage = {};

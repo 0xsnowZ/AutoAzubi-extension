@@ -76,6 +76,8 @@ test("Export - _splitAddress parses German addresses correctly", () => {
 
 test("Export - _cleanPhone strips prefixes and suffixes", () => {
   assert.equal(_cleanPhone("Tel. 030 1234567"), "030 1234567");
+  assert.equal(_cleanPhone("Tel: 030 1234567"), "030 1234567");
+  assert.equal(_cleanPhone("Telefon: +49 40 555666"), "+49 40 555666");
   assert.equal(_cleanPhone("089 987654 Gratis anrufen!"), "089 987654");
   assert.equal(_cleanPhone("Tel. +49 170 12345 Gratis anrufen"), "+49 170 12345");
   assert.equal(_cleanPhone(""), "");

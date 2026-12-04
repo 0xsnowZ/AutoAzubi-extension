@@ -67,6 +67,15 @@ export class AusbildungScraper extends BaseScraper {
     return null;
   }
 
+  reset() {
+    this.baseUrl = "";
+    this.page = 1;
+    this.processedLinks.clear();
+    this.emptyPageCount = 0;
+    this.dryPageCount = 0;
+    return super.reset();
+  }
+
   async onSessionRecovered(session) {
     this.baseUrl = session.baseUrl || "";
     this.page = session.page || 1;

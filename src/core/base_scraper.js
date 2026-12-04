@@ -176,6 +176,9 @@ export class BaseScraper {
         this.runLimit = limit || 50;
         this.targetLimit = this.portalCount + this.runLimit;
       }
+      await StorageHelper.setMultiple({
+        lastDisplayCount: startOpts.perRunLimit ? this.runCount : this.portalCount,
+      });
     }
 
     this._isScrapingLoopActive = true;
@@ -552,8 +555,11 @@ export class BaseScraper {
     safeSendMessage({
       action: "progress",
       tabId: this.tabId,
+      portal: this.portalSource,
       count: this.scrapedData.length,
       portalCount: this.portalCount,
+      runCount: this.runCount,
+      runLimit: this.runLimit,
       currentTitle: title,
       ...(status ? { status } : {}),
     });
@@ -599,7 +605,8 @@ export class BaseScraper {
     const elapsedMin = durationMs / 60000;
     const minSec = `${Math.floor(elapsedSec / 60)}:${(elapsedSec % 60).toString().padStart(2, "0")}`;
     const displayCount = this._startOpts?.perRunLimit ? this.runCount : this.portalCount;
-    const speedStr = durationMs >= 2000 && elapsedMin > 0 ? (displayCount / elapsedMin).toFixed(1) + "/min" : "—";
+    const speedCount = this.runCount || (this.sessionId ? 0 : displayCount);
+    const speedStr = durationMs >= 2000 && elapsedMin > 0 ? (speedCount / elapsedMin).toFixed(1) + "/min" : "—";
 
     await StorageHelper.setMultiple({
       scrapedData: this.scrapedData,
@@ -618,14 +625,10 @@ export class BaseScraper {
       const sessionLeads = this.scrapedData.filter(
         (d) => d && (this.sessionId ? d.sessionId === this.sessionId : d.source === this.portalSource)
       );
-      const snapshotLeads =
-        sessionLeads.length > 0
-          ? sessionLeads
-          : this.scrapedData.filter((d) => d && d.source === this.portalSource);
-      const historyCount =
-        this._startOpts?.perRunLimit || this._startOpts?.queueSessionId
-          ? sessionLeads.length
-          : this.portalCount;
+      const snapshotLeads = this.sessionId
+        ? sessionLeads
+        : this.scrapedData.filter((d) => d && d.source === this.portalSource);
+      const historyCount = this.sessionId ? sessionLeads.length : this.portalCount;
 
       await BaseScraper.recordSessionHistory({
         id: this.sessionId || undefined,
@@ -795,7 +798,7 @@ export class BaseScraper {
             } else {
               StorageHelper.setMultiple({
                 scrapedData: this.scrapedData,
-                lastDisplayCount: this.portalCount,
+                lastDisplayCount: this._startOpts?.perRunLimit ? this.runCount : this.portalCount,
                 activePortal: this.portalSource,
               });
             }

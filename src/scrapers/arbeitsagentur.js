@@ -1,6 +1,7 @@
 import { BaseScraper } from "../core/base_scraper.js";
 import { createSvgIcon, decodeHtmlEntities, sleep, waitForElement } from "../core/dom.js";
 import { extractEmailFromHtml, isValidEmail } from "../core/email.js";
+import { cleanCompanyUrl, isValidCompanyUrl, normalizePhoneCandidate } from "../core/extractors.js";
 import { playAudioSafely, safeSendMessage, sleepWithThrottle } from "../core/messaging.js";
 import { StorageHelper } from "../core/storage.js";
 
@@ -204,12 +205,17 @@ export class ArbeitsagenturScraper extends BaseScraper {
       document.querySelector('[id*="detail-bewerbung-telefon"]');
     const descContainer = document.getElementById("detail-beschreibung-text-container");
 
+    const websiteCandidates = [
+      document.querySelector("#agdarstellung-websitelink"),
+      document.querySelector('[id*="websitelink"]'),
+      ...Array.from(document.querySelectorAll('.detail-bewerbung a[href^="http"]')),
+    ].filter(Boolean);
+    const getLinkHref = (el) => ((el.getAttribute && el.getAttribute("href")) || el.href || "").trim();
     const websiteEl =
-      document.querySelector("#agdarstellung-websitelink") ||
-      document.querySelector('[id*="websitelink"]') ||
-      document.querySelector('.detail-bewerbung a[href^="http"]');
+      websiteCandidates.find((el) => isValidCompanyUrl(getLinkHref(el), "arbeitsagentur.de")) || null;
+    const websiteHref = websiteEl ? cleanCompanyUrl(getLinkHref(websiteEl)) : "";
 
-    if (!mailElement && !descContainer && !websiteEl) {
+    if (!mailElement && !descContainer && !websiteHref) {
       return null;
     }
 
@@ -218,15 +224,36 @@ export class ArbeitsagenturScraper extends BaseScraper {
     let address = "";
     let phone = "";
 
+    const decodeEmailCandidate = (raw) => {
+      let decoded = (raw || "").trim();
+      if (/%[0-9a-f]{2}/i.test(decoded)) {
+        try {
+          decoded = decodeURIComponent(decoded);
+        } catch {
+          // Keep original if malformed percent encoding
+        }
+      }
+      return decodeHtmlEntities(decoded).trim().toLowerCase();
+    };
+
+    const readPhoneFromEl = (el) => {
+      if (!el) return "";
+      const href = ((el.getAttribute && el.getAttribute("href")) || el.href || "").trim();
+      const raw = /^tel:/i.test(href)
+        ? href.replace(/^tel:/i, "")
+        : el.innerText || el.textContent || "";
+      return normalizePhoneCandidate(raw);
+    };
+
     let email = "";
     if (mailElement) {
-      const href = mailElement.getAttribute("href") || "";
+      const href = (mailElement.getAttribute && mailElement.getAttribute("href")) || "";
       const mailtoMatch = href.match(/^mailto:([^?\s]+)/i);
       if (mailtoMatch) {
-        email = mailtoMatch[1].trim();
+        email = decodeEmailCandidate(mailtoMatch[1]);
       }
       if (!email) {
-        email = mailElement.innerText.trim();
+        email = decodeEmailCandidate(mailElement.innerText || mailElement.textContent || "");
       }
     }
     if (!email && descContainer) {
@@ -238,10 +265,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
     }
 
     if (phoneElement) {
-      const href = (phoneElement.getAttribute && phoneElement.getAttribute("href")) || "";
-      phone = href.startsWith("tel:")
-        ? href.replace("tel:", "").trim()
-        : (phoneElement.innerText || phoneElement.textContent || "").trim();
+      phone = readPhoneFromEl(phoneElement);
     }
 
     if (addressParent) {
@@ -249,13 +273,20 @@ export class ArbeitsagenturScraper extends BaseScraper {
       const lines = html
         .split(/<br\s*\/?>/i)
         .map((l) => decodeHtmlEntities(l.trim().replace(/<.*?>/g, "")).trim())
-        .filter(Boolean);
+        .filter((l) => l && !/^(?:deutschland|germany)$/i.test(l));
 
       const isStreetLine = (line) => {
         if (!line) return false;
         if (/^\s*postfach\b/i.test(line)) return true;
+        if (
+          /\b(?:gmbh|ag|kg|ohg|ug|mbh|kgaa|se|gbr|e\.?\s*[vk]\.?|inc\.?|ltd\.?|stiftung|klinikum|hospital|stadtwerke|landratsamt)\b/i.test(
+            line
+          )
+        ) {
+          return false;
+        }
         const hasStreetWord =
-          /(?:str|stra|straße|strasse|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer|steig|stiege|bogen|wall|tor|park|campus|zeile|graben|promenade|kai|feld)/i.test(
+          /(?:^|\s|[-/])(?:straße|strasse|str\.?|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer|steig|stiege|bogen|wall|tor|park|campus|zeile|graben|promenade|kai|feld)\b|\S+(?:straße|strasse|str\.|weg|platz|allee|ring|damm|gasse|chaussee|ufer|steig|graben|promenade)\b/i.test(
             line
           );
         const hasPrepStreet =
@@ -299,9 +330,9 @@ export class ArbeitsagenturScraper extends BaseScraper {
         '[id^="ergebnisliste-item-"].active, [id^="ergebnisliste-item-"][aria-selected="true"]'
       );
       if (activeCard) {
-        const titleEl = activeCard.querySelector('h2, h3, [class*="titel"]');
-        if (titleEl) {
-          const text = titleEl.textContent.trim();
+        const empEl = activeCard.querySelector('[class*="arbeitgeber"], [data-testid*="arbeitgeber"], [class*="employer"]');
+        if (empEl) {
+          const text = empEl.textContent.trim();
           if (text && text.length < 120) company = text;
         }
       }
@@ -323,13 +354,11 @@ export class ArbeitsagenturScraper extends BaseScraper {
         document.getElementById("detail-bewerbung-telefon-Mobil") ||
         document.querySelector('[id*="detail-bewerbung-telefon"]');
       if (altPhoneEl) {
-        const href = altPhoneEl.getAttribute("href") || "";
-        phone = href.startsWith("tel:") ? href.replace("tel:", "").trim() : altPhoneEl.innerText.trim();
+        phone = readPhoneFromEl(altPhoneEl);
       }
     }
 
-    const linkElement = websiteEl;
-    if (!email && !linkElement && !company) {
+    if (!email && !websiteHref && !company) {
       return null;
     }
 
@@ -364,7 +393,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
       address,
       email,
       phone,
-      link: linkElement ? linkElement.href : "",
+      link: websiteHref,
     };
   }
 
@@ -381,7 +410,21 @@ export class ArbeitsagenturScraper extends BaseScraper {
       viewTab.click();
       await waitForElement('[id^="ergebnisliste-item-"]', 3000);
       await sleep(300);
+    } else if (!document.querySelector('[id^="ergebnisliste-item-"]')) {
+      await waitForElement('[id^="ergebnisliste-item-"]', 3000);
     }
+
+    const getPanelSignature = () => {
+      const title = document.getElementById("detail-kopfbereich-titel")?.textContent?.trim() || "";
+      const emp =
+        document.getElementById("agdarstellung-arbeitgeber")?.textContent?.trim() ||
+        document.querySelector(".arbeitgeber-name")?.textContent?.trim() ||
+        "";
+      const mail = document.getElementById("detail-bewerbung-mail")?.textContent?.trim() || "";
+      const addr = document.getElementById("detail-bewerbung-adresse")?.textContent?.trim() || "";
+      const web = document.getElementById("agdarstellung-websitelink")?.getAttribute?.("href") || "";
+      return `${title}|${emp}|${mail}|${addr}|${web}`;
+    };
 
     let consecutiveNoGrowthLoads = 0;
 
@@ -396,12 +439,20 @@ export class ArbeitsagenturScraper extends BaseScraper {
         if (!(await this.waitIfPaused())) return;
 
         const card = cards[i];
+        const prevSig = getPanelSignature();
+        this.sendProgress(`Card ${i + 1} · Liste`);
         card.click();
 
         await waitForElement(
-          () =>
-            document.getElementById("detailansicht-zur-bewerbung") ||
-            document.getElementById("detail-bewerbung-mail"),
+          () => {
+            const target =
+              document.getElementById("detailansicht-zur-bewerbung") ||
+              document.getElementById("detail-bewerbung-mail") ||
+              document.getElementById("detail-bewerbung-adresse");
+            if (!target) return null;
+            if (i === 0 || getPanelSignature() !== prevSig) return target;
+            return null;
+          },
           2000
         );
 
@@ -409,13 +460,18 @@ export class ArbeitsagenturScraper extends BaseScraper {
         if (bewerbungBtn) {
           bewerbungBtn.click();
           await waitForElement(
-            () =>
-              document.getElementById("captchaForm") ||
-              document.querySelector('form[id*="captcha"]') ||
-              document.getElementById("kontaktdaten-captcha-input") ||
-              document.querySelector('[id*="kontaktdaten-captcha"]') ||
-              document.getElementById("detail-bewerbung-mail") ||
-              document.getElementById("detail-bewerbung-adresse"),
+            () => {
+              const target =
+                document.getElementById("captchaForm") ||
+                document.querySelector('form[id*="captcha"]') ||
+                document.getElementById("kontaktdaten-captcha-input") ||
+                document.querySelector('[id*="kontaktdaten-captcha"]') ||
+                document.getElementById("detail-bewerbung-mail") ||
+                document.getElementById("detail-bewerbung-adresse");
+              if (!target) return null;
+              if (i === 0 || getPanelSignature() !== prevSig || target.id?.includes("captcha")) return target;
+              return null;
+            },
             4000
           );
         }
@@ -425,9 +481,14 @@ export class ArbeitsagenturScraper extends BaseScraper {
         }
 
         await waitForElement(
-          () =>
-            document.getElementById("detail-bewerbung-mail") ||
-            document.getElementById("detail-bewerbung-adresse"),
+          () => {
+            const target =
+              document.getElementById("detail-bewerbung-mail") ||
+              document.getElementById("detail-bewerbung-adresse");
+            if (!target) return null;
+            if (i === 0 || getPanelSignature() !== prevSig) return target;
+            return null;
+          },
           4000
         );
 

@@ -1,6 +1,6 @@
 import { BaseScraper } from "../core/base_scraper.js";
 import { fetchWithRetry } from "../core/crawler.js";
-import { parseHtml, resolveHref, sleep } from "../core/dom.js";
+import { parseHtml, resolveHref, sleep, waitForElement } from "../core/dom.js";
 import { extractEmailFromHtml } from "../core/email.js";
 import {
   extractAddressFromDoc,
@@ -37,11 +37,11 @@ export class AzubiScraper extends BaseScraper {
       let url = resolveHref(href, "https://www.azubi.de");
       if (!url || !url.startsWith("http")) return;
 
-      url = url.split("?")[0];
+      url = url.split("?")[0].split("#")[0];
 
       if (
-        url.match(/azubi\.de\/(?:ausbildungsplatz|berufsausbildung|stelle)\/(?:\d+[\w\-]+|[\w\-]+\-\d+)$/) ||
-        url.match(/azubi\.de\/ausbildung\/stellenanzeige\/\d+[\w\-]*$/)
+        url.match(/azubi\.de\/(?:ausbildungsplatz|berufsausbildung|stelle)\/(?:\d+[\w\-]+|[\w\-]+\-\d+)\/?$/) ||
+        url.match(/azubi\.de\/ausbildung\/stellenanzeige\/\d+[\w\-]*\/?$/)
       ) {
         links.add(url);
       }
@@ -49,10 +49,21 @@ export class AzubiScraper extends BaseScraper {
     return Array.from(links);
   }
 
+  reset() {
+    this.baseUrl = "";
+    this.page = 1;
+    this.processedLinks.clear();
+    this.emptyPageCount = 0;
+    this.dryPageCount = 0;
+    return super.reset();
+  }
+
   async onSessionRecovered(session) {
     this.baseUrl = session.baseUrl || "";
     this.page = session.page || 1;
     this.processedLinks = new Set(session.processedLinks || []);
+    this.dryPageCount = session.dryPageCount || 0;
+    this.emptyPageCount = session.emptyPageCount || 0;
     await super.onSessionRecovered(session);
   }
 
@@ -62,6 +73,8 @@ export class AzubiScraper extends BaseScraper {
         baseUrl: this.baseUrl,
         page: this.page,
         processedLinks: Array.from(this.processedLinks),
+        dryPageCount: this.dryPageCount,
+        emptyPageCount: this.emptyPageCount,
         ...extra,
       },
       includeData
@@ -99,7 +112,13 @@ export class AzubiScraper extends BaseScraper {
       this.page = parseInt(new URL(window.location.href).searchParams.get("page") || "1", 10);
     }
 
-    await sleep(500);
+    if (this.page === 1 && this.extractJobLinksFromDoc(document).length === 0) {
+      await waitForElement(
+        'a[href*="/ausbildungsplatz/"], a[href*="/berufsausbildung/"], a[href*="/stelle/"], a[href*="/ausbildung/stellenanzeige/"]',
+        3000
+      );
+    }
+
     await this.saveSession({}, false);
 
     let consecutiveFetchErrors = 0;
@@ -107,7 +126,7 @@ export class AzubiScraper extends BaseScraper {
       if (!(await this.waitIfPaused())) return;
 
       let pageDoc;
-      if (this.page === 1) {
+      if (this.page === 1 && this.extractJobLinksFromDoc(document).length > 0) {
         pageDoc = document;
       } else {
         const pageUrl = this.buildPageUrl(this.baseUrl, this.page);
@@ -185,18 +204,21 @@ export class AzubiScraper extends BaseScraper {
 
             const phone = extractPhoneFromHtml(html);
             let company = extractCompanyFromDoc(doc);
+            const address = extractAddressFromDoc(doc);
+            const jobTitle = extractJobTitleFromDoc(doc, company);
 
             if (!company) {
-              const titleEl = doc.querySelector("h1") || doc.querySelector("title");
+              const titleEl = doc.querySelector("title") || doc.querySelector("h1");
               if (titleEl) {
                 let title = titleEl.textContent.trim();
                 title = title.replace(/\s*[|–—-]\s*(azubi\.de|azubi).*$/i, "").trim();
-                if (title && title.length < 120) company = title;
+                const beiMatch = title.match(/\s+bei\s+(.+)$/i);
+                const candidate = beiMatch ? beiMatch[1].trim() : title;
+                if (candidate && candidate.length < 120 && candidate.toLowerCase() !== (jobTitle || "").toLowerCase()) {
+                  company = candidate;
+                }
               }
             }
-
-            const address = extractAddressFromDoc(doc);
-            const jobTitle = extractJobTitleFromDoc(doc, company);
 
             const added = this.addLead(
               {
