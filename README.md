@@ -50,25 +50,24 @@
 
 ## 📦 Installation
 
-### Prerequisites
+### Quick Install (No Build Required)
 
-- Google Chrome (or any Chromium-based browser) with Developer mode enabled
-- Node.js 18+ & npm (for building the extension bundles and running tests)
+1. Download or clone this repository (prebuilt bundles in `dist/` are already included)
+2. Open `chrome://extensions/` in Chrome (or any Chromium-based browser)
+3. Enable **Developer mode** (top-right toggle)
+4. Click **Load unpacked** and select the downloaded/cloned repository folder
+5. The AutoAzubi icon will appear in your toolbar — you're ready to go
 
-### Steps
+### Development Build (Optional)
 
-1. Clone or download this repository
-2. Install dependencies and build the extension bundles:
-   ```bash
-   npm install
-   npm run build
-   ```
-3. Open `chrome://extensions/` in your browser
-4. Enable **Developer mode** (top-right toggle)
-5. Click **Load unpacked** and select the `autoAzubi/` folder
-6. The AutoAzubi icon will appear in your toolbar — you're ready to go
+- Requires **Node.js 18+ & npm** only if you modify files in `src/` or want to run the test suite:
+  ```bash
+  npm install
+  npm run build
+  npm test
+  ```
 
-> Tip: For development, run `npm run watch` to rebuild `dist/` automatically on edits, and `npm run package` to generate a clean `dist/autoazubi-extension.zip` release archive.
+> Tip: For development, run `npm run watch` to rebuild `dist/` automatically on edits, and `npm run package` to generate a clean `dist/autoazubi-extension.zip` archive for Web Store submission.
 
 ---
 

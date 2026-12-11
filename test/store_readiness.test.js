@@ -130,3 +130,10 @@ test("Store Readiness - store screenshots in docs/assets/screenshots match Chrom
     assert.equal(dims.height, 800, `${shot} must be 800px tall`);
   }
 });
+
+test("Store Readiness - .gitignore keeps dist/*.js bundles tracked so GitHub downloads load directly", () => {
+  const gitignore = fs.readFileSync(path.join(ROOT, ".gitignore"), "utf8");
+  const lines = gitignore.split(/\r?\n/).map((l) => l.trim());
+  assert.equal(lines.includes("dist/"), false, ".gitignore must not ignore the dist/ folder");
+  assert.equal(lines.includes("dist/*.js"), false, ".gitignore must not ignore dist/*.js bundles");
+});
