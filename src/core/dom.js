@@ -148,24 +148,48 @@ export function waitForElement(selector, timeoutMs = 5000) {
       return resolve(null);
     }
 
+    let settled = false;
     let timerId = null;
-    const observer = new MutationObserver(() => {
+    let pollId = null;
+    const cleanup = () => {
+      if (timerId) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      if (pollId) {
+        clearInterval(pollId);
+        pollId = null;
+      }
+      observer.disconnect();
+    };
+    const tryResolve = () => {
+      if (settled) return;
       const el = check();
       if (el) {
-        if (timerId) clearTimeout(timerId);
-        observer.disconnect();
+        settled = true;
+        cleanup();
         resolve(el);
       }
-    });
+    };
+    const observer = new MutationObserver(tryResolve);
 
     try {
-      observer.observe(rootNode, { childList: true, subtree: true });
+      observer.observe(rootNode, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+      });
     } catch {
+      cleanup();
       return resolve(null);
     }
 
+    pollId = setInterval(tryResolve, 40);
     timerId = setTimeout(() => {
-      observer.disconnect();
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(null);
     }, timeoutMs);
   });

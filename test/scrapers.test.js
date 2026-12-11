@@ -513,6 +513,63 @@ test("Regressions - Arbeitsagentur company/street/website/phone/mailto & async S
           { company: "Beta GmbH", email: "jobs@beta-demo.de" },
         ]
       );
+
+      // 4. Skipped cards without email/address and concurrent deep lookups do not stall 6s/card sequentially
+      const fastParsed = parseHTML(`
+        <html><body>
+          <div id="ergebnisliste-item-0">Card 0</div>
+          <div id="ergebnisliste-item-1">Card 1</div>
+          <div id="ergebnisliste-item-2">Card 2</div>
+          <div id="ergebnisliste-item-3">Card 3</div>
+          <h1 id="detail-kopfbereich-titel">BA Job 0</h1>
+          <div id="agdarstellung-arbeitgeber">NoContact GmbH</div>
+          <div id="detail-beschreibung-text-container">Stelle betreut durch die BA Referenznr: 100</div>
+        </body></html>
+      `);
+      const { document: fastDoc, window: fastWin } = fastParsed;
+      global.document = fastDoc;
+      global.MutationObserver = fastWin.MutationObserver;
+      const sites = [
+        { role: "Role 1", emp: "Firma Eins GmbH", web: "https://eins-demo.de", email: "jobs@eins-demo.de" },
+        { role: "Role 2", emp: "Firma Zwei GmbH", web: "https://zwei-demo.de", email: "jobs@zwei-demo.de" },
+        { role: "Role 3", emp: "Firma Drei GmbH", web: "https://drei-demo.de", email: "jobs@drei-demo.de" },
+      ];
+      sites.forEach((s, idx) => {
+        fastDoc.getElementById(`ergebnisliste-item-${idx + 1}`).addEventListener("click", () => {
+          fastDoc.getElementById("detail-kopfbereich-titel").textContent = s.role;
+          fastDoc.getElementById("agdarstellung-arbeitgeber").textContent = s.emp;
+          fastDoc.getElementById("detail-beschreibung-text-container").textContent = `Beschreibung ${idx + 1}`;
+          let webEl = fastDoc.getElementById("agdarstellung-websitelink");
+          if (!webEl) {
+            webEl = fastDoc.createElement("a");
+            webEl.id = "agdarstellung-websitelink";
+            fastDoc.body.appendChild(webEl);
+          }
+          webEl.setAttribute("href", s.web);
+        });
+      });
+
+      const fastScraper = new ArbeitsagenturScraper();
+      fastScraper.filtersApplied = true;
+      fastScraper.settings.deepEmailLookup = true;
+      let maxInflight = 0;
+      let inflight = 0;
+      fastScraper.fallbackDeepEmailLookup = async (url) => {
+        inflight++;
+        if (inflight > maxInflight) maxInflight = inflight;
+        await new Promise((r) => setTimeout(r, 120));
+        inflight--;
+        const hit = sites.find((s) => s.web === url);
+        return hit ? hit.email : "";
+      };
+
+      const startedAt = Date.now();
+      await fastScraper.start(3, true, 52);
+      const elapsedMs = Date.now() - startedAt;
+
+      assert.equal(fastScraper.scrapedData.length, 3);
+      assert.ok(maxInflight >= 2, `Expected concurrent deep lookups, saw maxInflight=${maxInflight}`);
+      assert.ok(elapsedMs < 900, `Expected skipped + 3 deep-lookup cards to finish fast (<900ms), took ${elapsedMs}ms`);
     } finally {
       global.MutationObserver = prevMO;
     }

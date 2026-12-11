@@ -71,25 +71,28 @@ export class ArbeitsagenturScraper extends BaseScraper {
   async applyFilter() {
     console.log("[Arbeitsagentur] Checking filter state...");
     const filterToggle = document.getElementById("filter-toggle");
-    if (filterToggle) {
-      if (filterToggle.getAttribute("aria-expanded") !== "true") {
-        filterToggle.click();
-        await sleep(400);
-      }
+    if (!filterToggle) return;
 
-      const extFilter = document.querySelector('input[type="checkbox"][id*="externe"]');
-      if (extFilter && !extFilter.checked) {
-        console.log("[Arbeitsagentur] Enabling 'no external offers' filter...");
-        extFilter.click();
-        await sleep(500);
-      }
+    const wasExpanded = filterToggle.getAttribute("aria-expanded") === "true";
+    if (!wasExpanded) {
+      filterToggle.click();
+      await waitForElement('input[type="checkbox"][id*="externe"]', 800);
+    }
+
+    const extFilter = document.querySelector('input[type="checkbox"][id*="externe"]');
+    if (extFilter && !extFilter.checked) {
+      console.log("[Arbeitsagentur] Enabling 'no external offers' filter...");
+      extFilter.click();
+      await sleep(250);
 
       const applyBtn = document.getElementById("footer-button-modales-slide-in-filter");
       if (applyBtn) {
         console.log("[Arbeitsagentur] Clicking apply filters button...");
         applyBtn.click();
-        await sleep(800);
+        await sleep(450);
       }
+    } else if (!wasExpanded && filterToggle.getAttribute("aria-expanded") === "true") {
+      filterToggle.click();
     }
   }
 
@@ -405,14 +408,25 @@ export class ArbeitsagenturScraper extends BaseScraper {
     }
 
     const viewTab = document.getElementById("ansicht-auswahl-tabbar-item-1");
-    if (viewTab) {
+    if (viewTab && viewTab.getAttribute("aria-selected") !== "true" && !viewTab.classList?.contains("active")) {
       console.log("[Arbeitsagentur] Switching to list view...");
       viewTab.click();
-      await waitForElement('[id^="ergebnisliste-item-"]', 3000);
-      await sleep(300);
+      await waitForElement('[id^="ergebnisliste-item-"]', 2500);
+      await sleep(120);
     } else if (!document.querySelector('[id^="ergebnisliste-item-"]')) {
-      await waitForElement('[id^="ergebnisliste-item-"]', 3000);
+      await waitForElement('[id^="ergebnisliste-item-"]', 2500);
     }
+
+    const getContactSignature = () => {
+      const mail = document.getElementById("detail-bewerbung-mail")?.textContent?.trim() || "";
+      const addr = document.getElementById("detail-bewerbung-adresse")?.textContent?.trim() || "";
+      const web =
+        document.getElementById("agdarstellung-websitelink")?.getAttribute?.("href") ||
+        document.getElementById("agdarstellung-websitelink")?.href ||
+        "";
+      const hasBtn = document.getElementById("detailansicht-zur-bewerbung") ? "1" : "0";
+      return `${mail}|${addr}|${web}|${hasBtn}`;
+    };
 
     const getPanelSignature = () => {
       const title = document.getElementById("detail-kopfbereich-titel")?.textContent?.trim() || "";
@@ -420,87 +434,138 @@ export class ArbeitsagenturScraper extends BaseScraper {
         document.getElementById("agdarstellung-arbeitgeber")?.textContent?.trim() ||
         document.querySelector(".arbeitgeber-name")?.textContent?.trim() ||
         "";
-      const mail = document.getElementById("detail-bewerbung-mail")?.textContent?.trim() || "";
-      const addr = document.getElementById("detail-bewerbung-adresse")?.textContent?.trim() || "";
-      const web = document.getElementById("agdarstellung-websitelink")?.getAttribute?.("href") || "";
-      return `${title}|${emp}|${mail}|${addr}|${web}`;
+      const descHead =
+        document.getElementById("detail-beschreibung-text-container")?.textContent?.slice(0, 80)?.trim() || "";
+      const refText =
+        document.querySelector('[id*="referenz"], [class*="referenznummer"]')?.textContent?.trim() || "";
+      const loc = (typeof window !== "undefined" && window.location ? window.location.href : "") || "";
+      return `${title}|${emp}|${descHead}|${refText}|${loc}|${getContactSignature()}`;
+    };
+
+    const hasCaptchaEl = () =>
+      Boolean(
+        document.getElementById("captchaForm") ||
+          document.querySelector('form[id*="captcha"]') ||
+          document.getElementById("kontaktdaten-captcha-input") ||
+          document.querySelector('[id*="kontaktdaten-captcha"]')
+      );
+
+    const activeDeepLookups = new Set();
+    const enqueueDeepLookup = (leadInfo) => {
+      const task = (async () => {
+        this.sendProgress(`Checking website: ${leadInfo.company || "Company"}...`);
+        const email = await this.fallbackDeepEmailLookup(leadInfo.link, "Arbeitsagentur");
+        if (!this.isScraping) return false;
+        if (this.isPaused && !(await this.waitIfPaused())) return false;
+        if (!email || !this.canContinue()) return false;
+        const added = this.addLead({ ...leadInfo, email }, true);
+        if (added) {
+          console.log(`[Arbeitsagentur] Extracted (${this.portalCount}/${this.targetLimit}):`, {
+            ...leadInfo,
+            email,
+          });
+        }
+        return added;
+      })().finally(() => {
+        activeDeepLookups.delete(task);
+      });
+      activeDeepLookups.add(task);
+      return task;
+    };
+
+    const flushDeepLookups = async () => {
+      if (activeDeepLookups.size > 0) {
+        await Promise.allSettled(Array.from(activeDeepLookups));
+      }
     };
 
     let consecutiveNoGrowthLoads = 0;
 
     while (this.canContinue()) {
-      if (!(await this.waitIfPaused())) return;
+      if (!(await this.waitIfPaused())) {
+        await flushDeepLookups();
+        return;
+      }
 
       const cards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
       this.markCandidatesSeen(cards.length, document);
 
       for (let i = this.currentCardIndex; i < cards.length; i++) {
         if (!this.canContinue()) break;
-        if (!(await this.waitIfPaused())) return;
+        if (!(await this.waitIfPaused())) {
+          await flushDeepLookups();
+          return;
+        }
 
         const card = cards[i];
         const prevSig = getPanelSignature();
         this.sendProgress(`Card ${i + 1} · Liste`);
         card.click();
 
-        await waitForElement(
-          () => {
-            const target =
+        await waitForElement(() => {
+          if (i === 0) {
+            return (
               document.getElementById("detailansicht-zur-bewerbung") ||
               document.getElementById("detail-bewerbung-mail") ||
-              document.getElementById("detail-bewerbung-adresse");
-            if (!target) return null;
-            if (i === 0 || getPanelSignature() !== prevSig) return target;
-            return null;
-          },
-          2000
-        );
+              document.getElementById("detail-bewerbung-adresse") ||
+              document.getElementById("detail-kopfbereich-titel") ||
+              document.getElementById("detail-beschreibung-text-container") ||
+              document.getElementById("agdarstellung-websitelink")
+            );
+          }
+          if (getPanelSignature() !== prevSig) {
+            return document.body || document.documentElement || card;
+          }
+          return null;
+        }, 800);
 
-        const bewerbungBtn = document.getElementById("detailansicht-zur-bewerbung");
+        const rawBewerbungBtn = !document.getElementById("detail-bewerbung-mail")
+          ? document.getElementById("detailansicht-zur-bewerbung")
+          : null;
+        const isExternalApplyLink = Boolean(
+          rawBewerbungBtn &&
+            rawBewerbungBtn.tagName === "A" &&
+            (/^https?:/i.test(rawBewerbungBtn.getAttribute?.("href") || "") ||
+              rawBewerbungBtn.getAttribute?.("target") === "_blank")
+        );
+        const bewerbungBtn = rawBewerbungBtn && !isExternalApplyLink ? rawBewerbungBtn : null;
         if (bewerbungBtn) {
+          const preBtnSig = getContactSignature();
+          const hasAddrAlready = Boolean(document.getElementById("detail-bewerbung-adresse"));
           bewerbungBtn.click();
-          await waitForElement(
-            () => {
-              const target =
-                document.getElementById("captchaForm") ||
-                document.querySelector('form[id*="captcha"]') ||
-                document.getElementById("kontaktdaten-captcha-input") ||
-                document.querySelector('[id*="kontaktdaten-captcha"]') ||
-                document.getElementById("detail-bewerbung-mail") ||
-                document.getElementById("detail-bewerbung-adresse");
-              if (!target) return null;
-              if (i === 0 || getPanelSignature() !== prevSig || target.id?.includes("captcha")) return target;
-              return null;
-            },
-            4000
-          );
+          await waitForElement(() => {
+            if (hasCaptchaEl()) return document.body || document.documentElement || card;
+            if (!document.getElementById("detailansicht-zur-bewerbung")) {
+              return document.body || document.documentElement || card;
+            }
+            if (getContactSignature() !== preBtnSig) {
+              return document.body || document.documentElement || card;
+            }
+            return null;
+          }, hasAddrAlready ? 500 : 900);
         }
 
         if (await this.handleCaptcha()) {
-          await sleep(500);
-        }
-
-        await waitForElement(
-          () => {
-            const target =
+          await sleep(300);
+          await waitForElement(
+            () =>
               document.getElementById("detail-bewerbung-mail") ||
-              document.getElementById("detail-bewerbung-adresse");
-            if (!target) return null;
-            if (i === 0 || getPanelSignature() !== prevSig) return target;
-            return null;
-          },
-          4000
-        );
+              document.getElementById("detail-bewerbung-adresse"),
+            2500
+          );
+        }
 
         const info = this.extractInfo();
         let leadAdded = false;
         if (info) {
           if (!info.email && info.link && this.settings.deepEmailLookup) {
-            this.sendProgress(`Checking website: ${info.company || "Company"}...`);
-            info.email = await this.fallbackDeepEmailLookup(info.link, "Arbeitsagentur");
-          }
-
-          if (info.email) {
+            if (activeDeepLookups.size >= 6) {
+              await Promise.race(activeDeepLookups);
+            }
+            if (this.canContinue()) {
+              enqueueDeepLookup(info);
+            }
+          } else if (info.email) {
             leadAdded = this.addLead(info, true);
             if (leadAdded) {
               console.log(`[Arbeitsagentur] Extracted (${this.portalCount}/${this.targetLimit}):`, info);
@@ -508,7 +573,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
           }
         }
 
-        await sleepWithThrottle(150, this.tabId);
+        await sleepWithThrottle(20, this.tabId);
         this.currentCardIndex = i + 1;
         this.processedHits = Math.max(this.processedHits, this.currentCardIndex);
 
@@ -517,6 +582,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
         }
       }
 
+      await flushDeepLookups();
       if (!this.canContinue()) break;
 
       const loadMoreBtn = document.getElementById("ergebnisliste-ladeweitere-button");
@@ -545,13 +611,14 @@ export class ArbeitsagenturScraper extends BaseScraper {
             break;
           }
         }
-        await sleep(300);
+        await sleep(150);
       } else {
         console.log("[Arbeitsagentur] No more results available.");
         break;
       }
     }
 
+    await flushDeepLookups();
     await this.finish({ totalChecked: this.currentCardIndex });
   }
 }
