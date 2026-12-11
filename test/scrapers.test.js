@@ -634,6 +634,55 @@ test("Regressions - Arbeitsagentur company/street/website/phone/mailto & async S
       } finally {
         global.window = prevWindow;
       }
+      // 7. Compound street names ('Boschstr. 12'), district lines ('Lohra'), repeated contact name,
+      //    and 'Das Wichtigste im Überblick' heading guard
+      const sheetEdgeDoc = parseHTML(`
+        <html><body>
+          <h1 id="detail-kopfbereich-titel">Mechatroniker (m/w/d)</h1>
+          <div id="detail-bewerbung-adresse">Günther Kältetechnik GmbH<br>Boschstr. 12<br>73655 Plüderhausen</div>
+          <a id="detail-bewerbung-mail" href="mailto:mail@kaelteguenther.de">Mail</a>
+        </body></html>
+      `);
+      global.document = sheetEdgeDoc.document;
+      const boschRes = aa.extractInfo();
+      assert.equal(boschRes.company, "Günther Kältetechnik GmbH");
+      assert.equal(boschRes.contact, "");
+      assert.equal(boschRes.address, "Boschstr. 12, 73655 Plüderhausen");
+
+      const districtAndDupDoc = parseHTML(`
+        <html><body>
+          <h1 id="detail-kopfbereich-titel">Mechatroniker</h1>
+          <div id="detail-bewerbung-adresse">HOF GmbH<br>Lohra<br>Ludwig-Rinn-Str. 1-3<br>35102 Lohra</div>
+          <a id="detail-bewerbung-mail" href="mailto:jobs@hof-demo.de">Mail</a>
+        </body></html>
+      `);
+      global.document = districtAndDupDoc.document;
+      const lohraRes = aa.extractInfo();
+      assert.equal(lohraRes.contact, "");
+      assert.equal(lohraRes.address, "Lohra, Ludwig-Rinn-Str. 1-3, 35102 Lohra");
+
+      const headingLeakDoc = parseHTML(`
+        <html><body>
+          <div id="ergebnisliste-item-0" class="active"><div class="arbeitgeber">Uniklinik Freiburg</div></div>
+          <div id="detail-kopfbereich"><h2>Das Wichtigste im Überblick</h2><h1 id="detail-kopfbereich-titel">Azubi</h1></div>
+          <div id="detail-bewerbung-adresse">Uniklinik GmbH<br>Herr Uwe Stetter Uwe Stetter - Produktionsleiter<br>Ring 1<br>79106 Freiburg</div>
+          <a id="detail-bewerbung-mail" href="mailto:hr@uniklinik-demo.de">Mail</a>
+        </body></html>
+      `);
+      global.document = headingLeakDoc.document;
+      const dupRes = aa.extractInfo();
+      assert.equal(dupRes.contact, "Herr Uwe Stetter - Produktionsleiter");
+
+      const noAddrHeadingDoc = parseHTML(`
+        <html><body>
+          <div id="ergebnisliste-item-0" class="active"><div class="arbeitgeber">Uniklinik Freiburg</div></div>
+          <div id="detail-kopfbereich"><h2>Das Wichtigste im Überblick</h2><h1 id="detail-kopfbereich-titel">Azubi</h1></div>
+          <a id="detail-bewerbung-mail" href="mailto:hr@uniklinik-demo.de">Mail</a>
+        </body></html>
+      `);
+      global.document = noAddrHeadingDoc.document;
+      const rescueRes = aa.extractInfo();
+      assert.equal(rescueRes.company, "Uniklinik Freiburg");
     } finally {
       global.MutationObserver = prevMO;
     }

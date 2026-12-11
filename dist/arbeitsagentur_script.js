@@ -1832,7 +1832,7 @@
           )) {
             return false;
           }
-          const hasStreetWord = /(?:^|\s|[-/])(?:straße|strasse|str\.?|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer|steig|stiege|bogen|wall|tor|park|campus|zeile|graben|promenade|kai|feld)\b|\S+(?:straße|strasse|str\.|weg|platz|allee|ring|damm|gasse|chaussee|ufer|steig|graben|promenade)\b/i.test(
+          const hasStreetWord = /(?:^|\s|[-/])(?:straße|strasse|str\.?(?=\s|$)|weg|platz|allee|ring|damm|gasse|hof|markt|chaussee|ufer|steig|stiege|bogen|wall|tor|park|campus|zeile|graben|promenade|kai|feld)(?=\s|$|\d)|\S+(?:straße|strasse|str\.?(?=\s|$)|weg|platz|allee|ring|damm|gasse|chaussee|ufer|steig|graben|promenade)(?=\s|$|\d)/i.test(
             line
           );
           const hasPrepStreet = /^(?:am|im|an\s+der|auf\s+dem|auf\s+der|in\s+der|vor\s+dem|zu\s+der|zum|zur|unter\s+den|bei\s+der)\s+\S+/i.test(
@@ -1840,6 +1840,13 @@
           );
           const hasHouseNumber = /(?:^\d|\s\d|\d\s*$)/.test(line);
           return (hasStreetWord || hasPrepStreet) && hasHouseNumber;
+        };
+        const plzLine = lines.find((l) => /^(?:(?:D|DE|A|AT|CH)[-\s]?)?\d{4,5}\b/i.test(l)) || "";
+        const isDistrictLine = (line, nextLine) => {
+          if (!line || !nextLine || !isStreetLine(nextLine)) return false;
+          if (/^(?:herr|frau|mr\.?|mrs\.?|ms\.?|dr\.?|prof\.?|c\/o)\b/i.test(line)) return false;
+          if (/^(?:ot|ortsteil|stadtteil)\b/i.test(line)) return true;
+          return Boolean(plzLine && plzLine.toLowerCase().includes(line.toLowerCase()));
         };
         if (isStreetLine(lines[0])) {
           company = "";
@@ -1850,28 +1857,48 @@
           if (lines.length > 1 && isStreetLine(lines[1])) {
             contact = "";
             address = lines.slice(1).join(", ");
+          } else if (lines.length > 2 && isDistrictLine(lines[1], lines[2])) {
+            contact = "";
+            address = lines.slice(1).join(", ");
           } else if (lines.length > 1) {
             contact = lines[1] || "";
             address = lines.slice(2).join(", ");
           }
         }
       }
-      if (!company) {
-        const employerHeader = document.querySelector("#agdarstellung-arbeitgeber") || document.querySelector(".arbeitgeber-name") || document.querySelector('[id*="detail-kopfbereich"] h2') || document.querySelector(".ergebnis-details h2");
-        if (employerHeader) {
-          const text = employerHeader.textContent.trim();
-          if (text && text.length < 120) company = text;
+      const isSectionHeading = (text) => /^(?:das wichtigste im überblick|informationen zur bewerbung|stellenbeschreibung|aufgaben|ihr profil|wir bieten|über uns|kontakt|sonstige angaben(?:\s+zur\s+bewerbung)?)$/i.test(
+        (text || "").trim()
+      );
+      if (!company || isSectionHeading(company)) {
+        company = "";
+        const employerSelectors = [
+          "#agdarstellung-arbeitgeber",
+          "#detail-kopfbereich-arbeitgeber",
+          '[id*="kopfbereich-arbeitgeber"]',
+          ".arbeitgeber-name",
+          '[data-testid*="arbeitgeber"]',
+          '[id*="detail-kopfbereich"] h2',
+          ".ergebnis-details h2"
+        ];
+        for (const sel of employerSelectors) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const text = el.textContent.replace(/\s+/g, " ").trim();
+          if (text && text.length < 120 && !isSectionHeading(text)) {
+            company = text;
+            break;
+          }
         }
       }
-      if (!company) {
+      if (!company || isSectionHeading(company)) {
         const activeCard = document.querySelector(
           '[id^="ergebnisliste-item-"].active, [id^="ergebnisliste-item-"][aria-selected="true"]'
         );
         if (activeCard) {
           const empEl = activeCard.querySelector('[class*="arbeitgeber"], [data-testid*="arbeitgeber"], [class*="employer"]');
           if (empEl) {
-            const text = empEl.textContent.trim();
-            if (text && text.length < 120) company = text;
+            const text = empEl.textContent.replace(/\s+/g, " ").trim();
+            if (text && text.length < 120 && !isSectionHeading(text)) company = text;
           }
         }
       }
@@ -1880,6 +1907,9 @@
         if (contactBlock) {
           contact = (contactBlock.innerText || contactBlock.textContent || "").trim().replace(/\s+/g, " ");
         }
+      }
+      if (contact) {
+        contact = contact.replace(/\s+/g, " ").replace(/\b([A-Za-zÀ-ÿ\-]{2,}\s+[A-Za-zÀ-ÿ\-]{2,})\s+\1\b/gi, "$1").trim();
       }
       if (!phone) {
         const altPhoneEl = document.getElementById("detail-bewerbung-telefon-Fax") || document.getElementById("detail-bewerbung-telefon-Mobil") || document.querySelector('[id*="detail-bewerbung-telefon"]');
@@ -1911,8 +1941,8 @@
         }
       }
       return {
-        company: company || "Unknown",
-        jobTitle,
+        company: (company || "").replace(/\s+/g, " ").trim() || "Unknown",
+        jobTitle: (jobTitle || "").replace(/\s+/g, " ").trim(),
         contact,
         address,
         email,
