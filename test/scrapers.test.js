@@ -570,6 +570,19 @@ test("Regressions - Arbeitsagentur company/street/website/phone/mailto & async S
       assert.equal(fastScraper.scrapedData.length, 3);
       assert.ok(maxInflight >= 2, `Expected concurrent deep lookups, saw maxInflight=${maxInflight}`);
       assert.ok(elapsedMs < 900, `Expected skipped + 3 deep-lookup cards to finish fast (<900ms), took ${elapsedMs}ms`);
+
+      // 5. getCardElements ignores sub-elements like ergebnisliste-item-0-titel / -merkzettel
+      const nestedDoc = parseHTML(`
+        <ul>
+          <li id="ergebnisliste-item-0"><a id="ergebnisliste-item-0-titel">Job 0</a><button id="ergebnisliste-item-0-merkzettel">Save</button></li>
+          <li id="ergebnisliste-item-1"><a id="ergebnisliste-item-1-titel">Job 1</a></li>
+        </ul>
+      `);
+      global.document = nestedDoc.document;
+      assert.deepEqual(
+        fastScraper.getCardElements().map((el) => el.id),
+        ["ergebnisliste-item-0", "ergebnisliste-item-1"]
+      );
     } finally {
       global.MutationObserver = prevMO;
     }

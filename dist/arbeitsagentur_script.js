@@ -1222,11 +1222,11 @@
       };
       chrome.storage.onChanged.addListener(this._onStorageChanged);
     }
-    async fallbackDeepEmailLookup(website, contextName = "") {
+    async fallbackDeepEmailLookup(website, contextName = "", timeoutMs = 5e3) {
       if (!this.settings.deepEmailLookup || !website) return "";
       const prefix = contextName || this.portalSource;
       try {
-        const email = await crawlWebsiteForEmailWithTimeout(website, 5e3);
+        const email = await crawlWebsiteForEmailWithTimeout(website, timeoutMs);
         if (email) {
           console.log(`[${prefix}] ✓ Deep Lookup found email: ${email} (${website})`);
           return email;
@@ -1920,6 +1920,12 @@
         link: websiteHref
       };
     }
+    getCardElements() {
+      const all = Array.from(document.querySelectorAll('[id^="ergebnisliste-item-"]'));
+      const topLevel = all.filter((el) => /^ergebnisliste-item-\d+$/.test(el.id));
+      if (topLevel.length > 0) return topLevel;
+      return all.filter((el) => !el.parentElement?.closest?.('[id^="ergebnisliste-item-"]'));
+    }
     async scrape() {
       if (!this.filtersApplied) {
         await this.applyFilter();
@@ -1957,7 +1963,7 @@
       const enqueueDeepLookup = (leadInfo) => {
         const task = (async () => {
           this.sendProgress(`Checking website: ${leadInfo.company || "Company"}...`);
-          const email = await this.fallbackDeepEmailLookup(leadInfo.link, "Arbeitsagentur");
+          const email = await this.fallbackDeepEmailLookup(leadInfo.link, "Arbeitsagentur", 3e3);
           if (!this.isScraping) return false;
           if (this.isPaused && !await this.waitIfPaused()) return false;
           if (!email || !this.canContinue()) return false;
@@ -1986,7 +1992,7 @@
           await flushDeepLookups();
           return;
         }
-        const cards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
+        const cards = this.getCardElements();
         this.markCandidatesSeen(cards.length, document);
         for (let i = this.currentCardIndex; i < cards.length; i++) {
           if (!this.canContinue()) break;
@@ -2007,7 +2013,7 @@
             }
             return null;
           }, 800);
-          const rawBewerbungBtn = !document.getElementById("detail-bewerbung-mail") ? document.getElementById("detailansicht-zur-bewerbung") : null;
+          const rawBewerbungBtn = !document.getElementById("detail-bewerbung-mail") && !document.getElementById("detail-bewerbung-adresse") ? document.getElementById("detailansicht-zur-bewerbung") : null;
           const isExternalApplyLink = Boolean(
             rawBewerbungBtn && rawBewerbungBtn.tagName === "A" && (/^https?:/i.test(rawBewerbungBtn.getAttribute?.("href") || "") || rawBewerbungBtn.getAttribute?.("target") === "_blank")
           );
@@ -2070,7 +2076,7 @@
           console.log(`[Arbeitsagentur] Loading more results... (currentCardIndex: ${this.currentCardIndex})`);
           loadMoreBtn.click();
           const newCard = await waitForElement(() => {
-            const newCards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
+            const newCards = this.getCardElements();
             return newCards.length > prevCount ? newCards[prevCount] : null;
           }, 5e3);
           if (newCard) {

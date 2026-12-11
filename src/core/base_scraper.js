@@ -536,11 +536,11 @@ export class BaseScraper {
     chrome.storage.onChanged.addListener(this._onStorageChanged);
   }
 
-  async fallbackDeepEmailLookup(website, contextName = "") {
+  async fallbackDeepEmailLookup(website, contextName = "", timeoutMs = 5000) {
     if (!this.settings.deepEmailLookup || !website) return "";
     const prefix = contextName || this.portalSource;
     try {
-      const email = await crawlWebsiteForEmailWithTimeout(website, 5000);
+      const email = await crawlWebsiteForEmailWithTimeout(website, timeoutMs);
       if (email) {
         console.log(`[${prefix}] ✓ Deep Lookup found email: ${email} (${website})`);
         return email;

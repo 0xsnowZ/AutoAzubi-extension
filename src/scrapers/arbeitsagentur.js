@@ -400,6 +400,13 @@ export class ArbeitsagenturScraper extends BaseScraper {
     };
   }
 
+  getCardElements() {
+    const all = Array.from(document.querySelectorAll('[id^="ergebnisliste-item-"]'));
+    const topLevel = all.filter((el) => /^ergebnisliste-item-\d+$/.test(el.id));
+    if (topLevel.length > 0) return topLevel;
+    return all.filter((el) => !el.parentElement?.closest?.('[id^="ergebnisliste-item-"]'));
+  }
+
   async scrape() {
     if (!this.filtersApplied) {
       await this.applyFilter();
@@ -454,7 +461,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
     const enqueueDeepLookup = (leadInfo) => {
       const task = (async () => {
         this.sendProgress(`Checking website: ${leadInfo.company || "Company"}...`);
-        const email = await this.fallbackDeepEmailLookup(leadInfo.link, "Arbeitsagentur");
+        const email = await this.fallbackDeepEmailLookup(leadInfo.link, "Arbeitsagentur", 3000);
         if (!this.isScraping) return false;
         if (this.isPaused && !(await this.waitIfPaused())) return false;
         if (!email || !this.canContinue()) return false;
@@ -487,7 +494,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
         return;
       }
 
-      const cards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
+      const cards = this.getCardElements();
       this.markCandidatesSeen(cards.length, document);
 
       for (let i = this.currentCardIndex; i < cards.length; i++) {
@@ -519,9 +526,11 @@ export class ArbeitsagenturScraper extends BaseScraper {
           return null;
         }, 800);
 
-        const rawBewerbungBtn = !document.getElementById("detail-bewerbung-mail")
-          ? document.getElementById("detailansicht-zur-bewerbung")
-          : null;
+        const rawBewerbungBtn =
+          !document.getElementById("detail-bewerbung-mail") &&
+          !document.getElementById("detail-bewerbung-adresse")
+            ? document.getElementById("detailansicht-zur-bewerbung")
+            : null;
         const isExternalApplyLink = Boolean(
           rawBewerbungBtn &&
             rawBewerbungBtn.tagName === "A" &&
@@ -599,7 +608,7 @@ export class ArbeitsagenturScraper extends BaseScraper {
         console.log(`[Arbeitsagentur] Loading more results... (currentCardIndex: ${this.currentCardIndex})`);
         loadMoreBtn.click();
         const newCard = await waitForElement(() => {
-          const newCards = document.querySelectorAll('[id^="ergebnisliste-item-"]');
+          const newCards = this.getCardElements();
           return newCards.length > prevCount ? newCards[prevCount] : null;
         }, 5000);
         if (newCard) {
