@@ -1953,9 +1953,14 @@
         const emp = document.getElementById("agdarstellung-arbeitgeber")?.textContent?.trim() || document.querySelector(".arbeitgeber-name")?.textContent?.trim() || "";
         const descHead = document.getElementById("detail-beschreibung-text-container")?.textContent?.slice(0, 80)?.trim() || "";
         const refText = document.querySelector('[id*="referenz"], [class*="referenznummer"]')?.textContent?.trim() || "";
-        const loc = (typeof window !== "undefined" && window.location ? window.location.href : "") || "";
-        return `${title}|${emp}|${descHead}|${refText}|${loc}|${getContactSignature()}`;
+        return `${title}|${emp}|${descHead}|${refText}|${getContactSignature()}`;
       };
+      const hasRenderableDetail = () => Boolean(
+        document.getElementById("detailansicht-zur-bewerbung") || document.getElementById("detail-bewerbung-mail") || document.getElementById("detail-bewerbung-adresse") || document.getElementById("agdarstellung-websitelink") || document.getElementById("detail-kopfbereich-titel")?.textContent?.trim() || document.getElementById("detail-beschreibung-text-container")?.textContent?.trim()
+      );
+      const hasContactEl = () => Boolean(
+        document.getElementById("detail-bewerbung-mail") || document.getElementById("detail-bewerbung-adresse") || document.getElementById("detailansicht-zur-bewerbung") || document.getElementById("agdarstellung-websitelink") || hasCaptchaEl()
+      );
       const hasCaptchaEl = () => Boolean(
         document.getElementById("captchaForm") || document.querySelector('form[id*="captcha"]') || document.getElementById("kontaktdaten-captcha-input") || document.querySelector('[id*="kontaktdaten-captcha"]')
       );
@@ -2002,18 +2007,28 @@
           }
           const card = cards[i];
           const prevSig = getPanelSignature();
+          const prevContactSig = getContactSignature();
           this.sendProgress(`Card ${i + 1} · Liste`);
           card.click();
           await waitForElement(() => {
             if (i === 0) {
-              return document.getElementById("detailansicht-zur-bewerbung") || document.getElementById("detail-bewerbung-mail") || document.getElementById("detail-bewerbung-adresse") || document.getElementById("detail-kopfbereich-titel") || document.getElementById("detail-beschreibung-text-container") || document.getElementById("agdarstellung-websitelink");
+              return hasRenderableDetail() ? document.body || document.documentElement || card : null;
             }
-            if (getPanelSignature() !== prevSig) {
+            if (hasRenderableDetail() && getPanelSignature() !== prevSig) {
               return document.body || document.documentElement || card;
             }
             return null;
-          }, 800);
-          const rawBewerbungBtn = !document.getElementById("detail-bewerbung-mail") && !document.getElementById("detail-bewerbung-adresse") ? document.getElementById("detailansicht-zur-bewerbung") : null;
+          }, 1200);
+          if (i > 0 && (!hasContactEl() || prevContactSig !== "|||0" && getContactSignature() === prevContactSig)) {
+            await waitForElement(() => {
+              if (hasCaptchaEl()) return document.body || document.documentElement || card;
+              if (hasContactEl() && getContactSignature() !== prevContactSig) {
+                return document.body || document.documentElement || card;
+              }
+              return null;
+            }, !hasContactEl() ? 450 : 250);
+          }
+          const rawBewerbungBtn = !document.getElementById("detail-bewerbung-mail") ? document.getElementById("detailansicht-zur-bewerbung") : null;
           const isExternalApplyLink = Boolean(
             rawBewerbungBtn && rawBewerbungBtn.tagName === "A" && (/^https?:/i.test(rawBewerbungBtn.getAttribute?.("href") || "") || rawBewerbungBtn.getAttribute?.("target") === "_blank")
           );
@@ -2031,7 +2046,7 @@
                 return document.body || document.documentElement || card;
               }
               return null;
-            }, hasAddrAlready ? 500 : 900);
+            }, hasAddrAlready ? 400 : 900);
           }
           if (await this.handleCaptcha()) {
             await sleep(300);

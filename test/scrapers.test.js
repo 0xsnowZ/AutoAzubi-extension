@@ -583,6 +583,57 @@ test("Regressions - Arbeitsagentur company/street/website/phone/mailto & async S
         fastScraper.getCardElements().map((el) => el.id),
         ["ergebnisliste-item-0", "ergebnisliste-item-1"]
       );
+
+      // 6. Sync URL change + cleared panel spinner + staggered contact render must still extract email
+      const routerParsed = parseHTML(`
+        <html><body>
+          <div id="ergebnisliste-item-0">Card 0</div>
+          <div id="ergebnisliste-item-1">Card 1</div>
+          <h1 id="detail-kopfbereich-titel">Role 0</h1>
+          <div id="agdarstellung-arbeitgeber">First GmbH</div>
+          <a id="detail-bewerbung-mail" href="mailto:first@first-demo.de">first@first-demo.de</a>
+        </body></html>
+      `);
+      const { document: rDoc, window: rWin } = routerParsed;
+      const prevWindow = global.window;
+      global.document = rDoc;
+      global.window = { location: { href: "https://www.arbeitsagentur.de/jobsuche/suche?id=0" } };
+      global.MutationObserver = rWin.MutationObserver;
+      rDoc.getElementById("ergebnisliste-item-1").addEventListener("click", () => {
+        // Immediate router URL change & cleared loading state
+        global.window.location.href = "https://www.arbeitsagentur.de/jobsuche/suche?id=1";
+        rDoc.getElementById("detail-kopfbereich-titel").textContent = "";
+        rDoc.getElementById("agdarstellung-arbeitgeber").textContent = "";
+        const oldMail = rDoc.getElementById("detail-bewerbung-mail");
+        if (oldMail) oldMail.remove();
+        // Stage 1: Title arrives first at 40ms
+        setTimeout(() => {
+          rDoc.getElementById("detail-kopfbereich-titel").textContent = "Role 1";
+          rDoc.getElementById("agdarstellung-arbeitgeber").textContent = "Second GmbH";
+        }, 40);
+        // Stage 2: Contact block arrives later at 110ms
+        setTimeout(() => {
+          const m = rDoc.createElement("a");
+          m.id = "detail-bewerbung-mail";
+          m.setAttribute("href", "mailto:jobs@second-demo.de");
+          m.textContent = "jobs@second-demo.de";
+          rDoc.body.appendChild(m);
+        }, 110);
+      });
+      const staggeredScraper = new ArbeitsagenturScraper();
+      staggeredScraper.filtersApplied = true;
+      try {
+        await staggeredScraper.start(2, true, 53);
+        assert.deepEqual(
+          staggeredScraper.scrapedData.map((d) => ({ company: d.company, email: d.email })),
+          [
+            { company: "First GmbH", email: "first@first-demo.de" },
+            { company: "Second GmbH", email: "jobs@second-demo.de" },
+          ]
+        );
+      } finally {
+        global.window = prevWindow;
+      }
     } finally {
       global.MutationObserver = prevMO;
     }
